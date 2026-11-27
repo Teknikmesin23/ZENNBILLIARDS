@@ -1,0 +1,747 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AuthScreen } from './components/AuthScreen.tsx';
+import { DailyRewardModal } from './components/DailyRewardModal.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { FriendsModal } from './components/FriendsModal.tsx';
+import { GameView, type OnlineMatchInit } from './components/GameView.tsx';
+import { LeaderboardModal } from './components/LeaderboardModal.tsx';
+import { MainMenu } from './components/MainMenu.tsx';
+import { PracticeSetupModal, type PracticeLaunchConfig, type PracticeSubMode } from './components/PracticeSetupModal.tsx';
+import { PrivateRoomModal, type RoomStateView } from './components/PrivateRoomModal.tsx';
+import { ProfileModal, type SaveProfilePayload } from './components/ProfileModal.tsx';
+import { QuickMatchModal } from './components/QuickMatchModal.tsx';
+import { RankedMatchModal } from './components/RankedMatchModal.tsx';
+import { RankTiersModal } from './components/RankTiersModal.tsx';
+import { SettingsModal } from './components/SettingsModal.tsx';
+import { ShopModal } from './components/ShopModal.tsx';
+import { SplashScreen } from './components/SplashScreen.tsx';
+import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from './game/constants.ts';
+import { generateRandomPlayerId } from './game/playerId.ts';
+import { computeQuickMatchClientSettlement } from './game/quickMatchAi.ts';
+import { createEmptyPlayerStats } from './game/rank.ts';
+import { extractRoomCode } from './game/roomCode.ts';
+import type {
+  AiDifficulty,
+  GameVariant,
+  OnlineParticipantMeta,
+  ShopItemDef,
+  UserProfile,
+  UserSettings,
+} from './game/types.ts';
+import {
+  clearStoredGuestSession,
+  loadLocalSettings,
+  saveLocalSettings,
+  saveStoredGuestSession,
+  saveStoredLocalGuestProfile,
+} from './services/apiFallback.ts';
+import { audioEngine } from './services/audio.ts';
+import {
+  DEFAULT_SETTINGS,
+  equipShopItemViaSupabase,
+  loadSupabaseSettings,
+  logoutSupabase,
+  recordQuickAiMatchViaSupabase,
+  refreshSupabaseSession,
+  supabase,
+  syncSupabaseUserProfile,
+  testSupabaseConnection,
+  updateSupabaseProfileFields,
+  updateSupabaseSettings,
+  uploadCustomAvatarToSupabaseStorage,
+} from './services/supabase.ts';
+import {
+  respondSupabaseRoomInvite,
+  restoreActiveSupabaseSession,
+  subscribeSupabaseRoomInvites,
+} from './services/supabaseRooms.ts';
+
+type AppScreen = 'splash' | 'auth' | 'menu' | 'playing';
+type ActiveModal =
+  | null
+  | 'private_room'
+  | 'quick_match'
+  | 'ranked'
+  | 'practice_setup'
+  | 'friends'
+  | 'shop'
+  | 'leaderboard'
+  | 'profile'
+  | 'settings'
+  | 'daily_reward';
+
+export function AppContent() {
+  const params = new URLSearchParams(window.location.search);
+  const autoStart = params.get('autostart') === '1';
+  let storedOAuthRoom = '';
+  try {
+    storedOAuthRoom = window.sessionStorage.getItem('zenn_pending_room') || '';
+  } catch {
+    storedOAuthRoom = '';
+  }
+  const inviteRoomParam = extractRoomCode(params.get('room') || storedOAuthRoom || '');
+
+  const initialVariant: GameVariant = params.get('variant') === '9ball' ? '9ball' : '8ball';
+  const rawSub = params.get('submode');
+  const initialSubMode: PracticeSubMode =
+    rawSub === 'solo' ||
+    rawSub === 'local_2p' ||
+    rawSub === 'local_2v2_ai' ||
+    rawSub === 'local_2v2_pass' ||
+    rawSub === 'vs_ai'
+      ? rawSub
+      : 'vs_ai';
+  const rawAi = params.get('ai');
+  const initialAiDiff: AiDifficulty =
+    rawAi === 'club' || rawAi === 'semipro' || rawAi === 'pro' ? rawAi : 'pro';
+
+  const [screen, setScreen] = useState<AppScreen>(autoStart ? 'playing' : 'splash');
+  const [token, setToken] = useState<string>('');
+  const [isSupabaseAccount, setIsSupabaseAccount] = useState(false);
+  const [profile, setProfile] = useState<UserProfile | null>(
+    autoStart
+      ? {
+          uid: 'practice_autostart',
+          playerId: generateRandomPlayerId(),
+          username: 'Practice_Pro',
+          avatar: 'avatar_ace',
+          frame: 'frame_bronze',
+          equippedCue: 'cue_basic',
+          equippedTable: 'table_tournament_blue',
+          equippedVenue: 'venue_billiard_cafe',
+          equippedEffect: 'effect_classic',
+          ownedItems: [...DEFAULT_FREE_OWNED_ITEMS],
+          level: 1,
+          xp: 0,
+          coins: 15000,
+          rating: 1000,
+          rankPoints: 0,
+          highestRankPoints: 0,
+          wins: 0,
+          losses: 0,
+          matches: 0,
+          stats: createEmptyPlayerStats(),
+          dailyStreak: 0,
+          lastDailyClaim: '',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }
+      : null,
+  );
+  const profileRef = useRef<UserProfile | null>(profile);
+  profileRef.current = profile;
+
+  const [settings, setSettings] = useState<UserSettings>(() => loadLocalSettings(DEFAULT_SETTINGS));
+  const [modal, setModal] = useState<ActiveModal>(null);
+  const [showRankTiers, setShowRankTiers] = useState(false);
+  const [practiceInitialSubMode, setPracticeInitialSubMode] = useState<PracticeSubMode>('vs_ai');
+  const [shopTab, setShopTab] = useState<ShopItemDef['category']>('cue');
+  const [practiceConfig, setPracticeConfig] = useState<PracticeLaunchConfig>({
+    variant: initialVariant,
+    subMode: initialSubMode,
+    aiDifficulty: initialAiDiff,
+  });
+  const wsStatus: 'connected' | 'connecting' | 'disconnected' = isSupabaseAccount ? 'connected' : 'disconnected';
+
+  // Multiplayer Room / Active Match State
+  const [room, setRoom] = useState<RoomStateView | null>(null);
+  const [roomError, setRoomError] = useState<string | null>(null);
+  const [inviteFriendTarget, setInviteFriendTarget] = useState<{ uid: string; username: string } | null>(null);
+  const [pendingRoomCode, setPendingRoomCode] = useState<string>(inviteRoomParam);
+  const [autoJoinRoom, setAutoJoinRoom] = useState<boolean>(Boolean(inviteRoomParam));
+  const [activeOnlineMatch, setActiveOnlineMatch] = useState<OnlineMatchInit | null>(null);
+  const activeOnlineMatchRef = useRef<OnlineMatchInit | null>(activeOnlineMatch);
+  activeOnlineMatchRef.current = activeOnlineMatch;
+  const roomStateRef = useRef<RoomStateView | null>(room);
+  roomStateRef.current = room;
+  const [pendingInvite, setPendingInvite] = useState<{
+    inviteId?: string;
+    roomCode: string;
+    entryFee: number;
+    from: { uid: string; username: string; avatar: string };
+  } | null>(null);
+
+  // Sync body[data-state] for observability
+  useEffect(() => {
+    document.body.dataset.state = screen;
+  }, [screen]);
+
+  // Startup Supabase connection check
+  useEffect(() => {
+    void testSupabaseConnection();
+  }, []);
+
+  // Keep audio engine synced with user settings
+  useEffect(() => {
+    audioEngine.setSfxEnabled(settings.sfxEnabled);
+    audioEngine.setMusicEnabled(settings.musicEnabled);
+    audioEngine.setMusicVolume(settings.musicVolume ?? 0.35);
+  }, [settings.sfxEnabled, settings.musicEnabled, settings.musicVolume]);
+
+  // Subscribe to Supabase cross-device room invites
+  useEffect(() => {
+    if (!isSupabaseAccount || !profile?.uid) return undefined;
+    return subscribeSupabaseRoomInvites(profile.uid, (inv) => {
+      audioEngine.playNotification();
+      setPendingInvite({
+        inviteId: inv.inviteId,
+        roomCode: inv.roomCode,
+        entryFee: inv.entryFee,
+        from: {
+          uid: inv.hostId,
+          username: inv.hostName,
+          avatar: inv.hostAvatar,
+        },
+      });
+    });
+  }, [isSupabaseAccount, profile?.uid]);
+
+  const finishAuthentication = useCallback(
+    async (authToken: string, initialProfile: UserProfile, supabaseBacked: boolean) => {
+      audioEngine.unlock();
+      setIsSupabaseAccount(supabaseBacked);
+      try {
+        window.sessionStorage.removeItem('zenn_pending_room');
+      } catch {
+        // Ignore storage errors
+      }
+
+      const activeToken = authToken;
+      const syncedProfile = initialProfile;
+
+      setToken(activeToken);
+      if (!supabaseBacked && activeToken) {
+        saveStoredGuestSession(activeToken, syncedProfile);
+      }
+
+      const localSet = loadLocalSettings(DEFAULT_SETTINGS);
+      if (supabaseBacked) {
+        const loadedSettings = await loadSupabaseSettings(syncedProfile.uid);
+        const mergedSettings = { ...localSet, ...loadedSettings };
+        setSettings(mergedSettings);
+        saveLocalSettings(mergedSettings);
+      } else {
+        setSettings(localSet);
+      }
+
+      setProfile(syncedProfile);
+      setScreen('menu');
+
+      if (inviteRoomParam) {
+        setPendingRoomCode(inviteRoomParam);
+        setAutoJoinRoom(true);
+        setModal('private_room');
+      } else if (supabaseBacked) {
+        const restored = await restoreActiveSupabaseSession(syncedProfile.uid);
+        if (restored.activeMatch && !activeOnlineMatchRef.current) {
+          setRoom(null);
+          setModal(null);
+          setActiveOnlineMatch(restored.activeMatch as OnlineMatchInit);
+          setScreen('playing');
+        } else if (restored.activeRoom && !roomStateRef.current && !activeOnlineMatchRef.current) {
+          setRoom(restored.activeRoom);
+          setModal('private_room');
+        }
+      }
+    },
+    [inviteRoomParam],
+  );
+
+  // Handle splash completion & check active Supabase session (Google, Email, or Anonymous)
+  const handleSplashComplete = useCallback(async () => {
+    if (supabase) {
+      try {
+        const session = await refreshSupabaseSession();
+        if (session?.user && session.access_token) {
+          const prof = await syncSupabaseUserProfile(session.user);
+          await finishAuthentication(session.access_token, prof, true);
+          return;
+        }
+      } catch {
+        // Auth succeeded; AuthScreen detects session and offers Retry Profile Sync
+      }
+    }
+    clearStoredGuestSession();
+    setScreen((cur) => (cur === 'splash' ? 'auth' : cur));
+  }, [finishAuthentication]);
+
+  const handleUpdateSettings = (next: UserSettings) => {
+    setSettings(next);
+    saveLocalSettings(next);
+    if (isSupabaseAccount && profile) {
+      void updateSupabaseSettings(profile.uid, next).catch(() => {});
+    }
+  };
+
+  const handleSaveProfile = async (payload: SaveProfilePayload) => {
+    if (!profile) return;
+    let finalCustomAvatarUrl = payload.customAvatarUrl;
+    if (isSupabaseAccount && finalCustomAvatarUrl.startsWith('data:image/')) {
+      const uploadedUrl = await uploadCustomAvatarToSupabaseStorage(profile.uid, finalCustomAvatarUrl);
+      if (uploadedUrl) {
+        finalCustomAvatarUrl = uploadedUrl;
+      }
+    }
+
+    let updated: UserProfile = {
+      ...profile,
+      username: payload.username,
+      avatar: payload.avatar,
+      customAvatarUrl: finalCustomAvatarUrl,
+      frame: payload.frame,
+    };
+
+    if (isSupabaseAccount) {
+      const supaUpdated = await updateSupabaseProfileFields(profile.uid, {
+        username: payload.username,
+        avatar: payload.avatar,
+        customAvatarUrl: finalCustomAvatarUrl,
+        frame: payload.frame,
+      });
+      if (supaUpdated) {
+        updated = supaUpdated;
+      }
+    }
+
+    setProfile(updated);
+    if (!isSupabaseAccount && token) {
+      saveStoredGuestSession(token, updated);
+    }
+    if (!isSupabaseAccount && updated.uid.startsWith('local_guest_')) {
+      saveStoredLocalGuestProfile(updated);
+    }
+  };
+
+  const handleQuickEquip = useCallback(
+    (itemId: string) => {
+      const item = SHOP_CATALOG.find((entry) => entry.id === itemId);
+      if (!item) return;
+
+      const cur = profileRef.current;
+      setProfile((prev) => {
+        if (!prev) return prev;
+        if (item.price > 0 && !prev.ownedItems.includes(item.id)) return prev;
+        const ownedItems = prev.ownedItems.includes(item.id)
+          ? prev.ownedItems
+          : [...prev.ownedItems, item.id];
+        const next: UserProfile = { ...prev, ownedItems };
+        if (item.category === 'cue') next.equippedCue = item.id;
+        if (item.category === 'table') next.equippedTable = item.id;
+        if (item.category === 'venue') next.equippedVenue = item.id;
+        if (item.category === 'avatar') next.avatar = item.id;
+        if (item.category === 'frame') next.frame = item.id;
+        if (item.category === 'effect') next.equippedEffect = item.id;
+
+        if (!isSupabaseAccount && next.uid.startsWith('local_guest_')) {
+          saveStoredLocalGuestProfile(next);
+        }
+        return next;
+      });
+
+      if (isSupabaseAccount) {
+        void equipShopItemViaSupabase(itemId, cur ?? undefined)
+          .then((res) => {
+            if (res.ok) setProfile(res.profile);
+          })
+          .catch(() => {});
+      }
+    },
+    [isSupabaseAccount],
+  );
+
+  const handleSettleQuickMatch = useCallback(
+    async (payload: {
+      won: boolean;
+      entryFee: number;
+      opponent: OnlineParticipantMeta;
+      shots: number;
+      durationSec: number;
+    }): Promise<{ xpEarned: number; coinsEarned: number; ratingDelta: number }> => {
+      const curProf = profileRef.current;
+      if (!curProf) return { xpEarned: 0, coinsEarned: 0, ratingDelta: 0 };
+
+      if (isSupabaseAccount) {
+        const matchId = `qm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const rpcRes = await recordQuickAiMatchViaSupabase({
+          matchId,
+          won: payload.won,
+          entryFee: payload.entryFee,
+          shots: payload.shots,
+          duration: payload.durationSec,
+          opponentName: payload.opponent.username,
+          opponentAvatar: payload.opponent.avatar,
+          opponentRating: payload.opponent.rating,
+          gameVariant: practiceConfig.variant,
+          currentProfile: curProf,
+        });
+        if (rpcRes.ok && rpcRes.profile) {
+          setProfile(rpcRes.profile);
+          return {
+            xpEarned: rpcRes.xpEarned || 0,
+            coinsEarned: rpcRes.coinsEarned || 0,
+            ratingDelta: rpcRes.ratingDelta || 0,
+          };
+        }
+      }
+
+      const settled = computeQuickMatchClientSettlement(
+        curProf,
+        payload.opponent.rating,
+        payload.won,
+        payload.entryFee,
+        payload.shots,
+      );
+      setProfile(settled.nextProfile);
+      if (!isSupabaseAccount && token) {
+        saveStoredGuestSession(token, settled.nextProfile);
+      }
+      if (!isSupabaseAccount && settled.nextProfile.uid.startsWith('local_guest_')) {
+        saveStoredLocalGuestProfile(settled.nextProfile);
+      }
+      return {
+        xpEarned: settled.xpEarned,
+        coinsEarned: settled.coinsEarned,
+        ratingDelta: settled.ratingDelta,
+      };
+    },
+    [isSupabaseAccount, practiceConfig.variant, token],
+  );
+
+  const handleLogout = async () => {
+    clearStoredGuestSession();
+    if (isSupabaseAccount) {
+      await logoutSupabase();
+    }
+    setToken('');
+    setIsSupabaseAccount(false);
+    setProfile(null);
+    setActiveOnlineMatch(null);
+    setRoom(null);
+    setInviteFriendTarget(null);
+    setModal(null);
+    setScreen('auth');
+  };
+
+  if (screen === 'splash') {
+    return <SplashScreen onComplete={handleSplashComplete} />;
+  }
+
+  if (screen === 'auth' || !profile) {
+    return (
+      <AuthScreen
+        language={settings.language}
+        onLanguageChange={(lang) => handleUpdateSettings({ ...settings, language: lang })}
+        onAuthenticated={finishAuthentication}
+      />
+    );
+  }
+
+  if (screen === 'playing') {
+    return (
+      <GameView
+        profile={profile}
+        settings={settings}
+        onlineMatch={activeOnlineMatch}
+        practiceConfig={practiceConfig}
+        onQuickEquip={handleQuickEquip}
+        onSettleQuickMatch={handleSettleQuickMatch}
+        onUpdateSettings={handleUpdateSettings}
+        onOnlineMatchUpdate={(nextMatch) => {
+          setActiveOnlineMatch(nextMatch);
+        }}
+        onProfileUpdate={(next) => {
+          setProfile(next);
+          if (!isSupabaseAccount && token) {
+            saveStoredGuestSession(token, next);
+          }
+        }}
+        onExitToMenu={() => {
+          setActiveOnlineMatch(null);
+          setScreen('menu');
+        }}
+        onPlayAgainRanked={() => {
+          setActiveOnlineMatch(null);
+          setScreen('menu');
+          setModal('ranked');
+        }}
+        onInviteFriendFromResult={() => {
+          setActiveOnlineMatch(null);
+          setScreen('menu');
+          setAutoJoinRoom(false);
+          setInviteFriendTarget(null);
+          setModal('private_room');
+        }}
+      />
+    );
+  }
+
+  return (
+    <>
+      <MainMenu
+        profile={profile}
+        settings={settings}
+        wsStatus={wsStatus}
+        pendingInvite={pendingInvite}
+        onAcceptInvite={(code) => {
+          if (pendingInvite?.inviteId) {
+            void respondSupabaseRoomInvite(pendingInvite.inviteId, 'accepted').catch(() => {});
+          }
+          setPendingInvite(null);
+          setRoomError(null);
+          setPendingRoomCode(extractRoomCode(code));
+          setAutoJoinRoom(true);
+          setModal('private_room');
+        }}
+        onDismissInvite={() => {
+          if (pendingInvite?.inviteId) {
+            void respondSupabaseRoomInvite(pendingInvite.inviteId, 'declined').catch(() => {});
+          }
+          setPendingInvite(null);
+        }}
+        onOpenPrivateRoom={() => {
+          setRoomError(null);
+          setAutoJoinRoom(false);
+          setInviteFriendTarget(null);
+          setModal('private_room');
+        }}
+        onOpenQuickMatch={() => {
+          setModal('quick_match');
+        }}
+        onOpenRanked={() => {
+          setModal('ranked');
+        }}
+        onOpenPracticeArena={(initialSub = 'vs_ai') => {
+          setPracticeInitialSubMode(initialSub);
+          setModal('practice_setup');
+        }}
+        onOpenFriends={() => setModal('friends')}
+        onOpenShop={(initialTab = 'cue') => {
+          setShopTab(initialTab);
+          setModal('shop');
+        }}
+        onOpenLeaderboard={() => setModal('leaderboard')}
+        onOpenProfile={() => setModal('profile')}
+        onOpenSettings={() => setModal('settings')}
+        onOpenDailyReward={() => setModal('daily_reward')}
+        onOpenRankTiers={() => setShowRankTiers(true)}
+      />
+
+      {modal === 'private_room' && (
+        <PrivateRoomModal
+          currentProfile={profile}
+          language={settings.language}
+          token={token}
+          isSupabaseAccount={isSupabaseAccount}
+          room={room}
+          initialJoinCode={pendingRoomCode}
+          autoJoin={autoJoinRoom}
+          inviteTarget={inviteFriendTarget}
+          error={roomError}
+          onTokenRefreshed={(freshTok, updatedProf) => {
+            setToken(freshTok);
+            if (updatedProf) {
+              setProfile(updatedProf);
+              if (!isSupabaseAccount) {
+                saveStoredGuestSession(freshTok, updatedProf);
+              }
+            }
+          }}
+          onRoomChange={setRoom}
+          onMatchStarted={(match) => {
+            setRoom(null);
+            setAutoJoinRoom(false);
+            setPendingRoomCode('');
+            setInviteFriendTarget(null);
+            setModal(null);
+            setActiveOnlineMatch(match);
+            setScreen('playing');
+          }}
+          onError={setRoomError}
+          onClose={() => {
+            setRoom(null);
+            setPendingRoomCode('');
+            setAutoJoinRoom(false);
+            setInviteFriendTarget(null);
+            setModal(null);
+          }}
+        />
+      )}
+
+      {modal === 'quick_match' && (
+        <QuickMatchModal
+          token={token}
+          playerCoins={profile.coins}
+          playerProfile={profile}
+          language={settings.language}
+          onStartServerMatch={(matchPayload) => {
+            setActiveOnlineMatch(matchPayload as unknown as OnlineMatchInit);
+            setModal(null);
+            setScreen('playing');
+          }}
+          onStartQuickMatch={(cfg) => {
+            setPracticeConfig({
+              variant: cfg.variant,
+              subMode: 'vs_ai',
+              aiDifficulty: 'pro',
+              isQuickMatch: true,
+              entryFee: cfg.entryFee,
+              opponent: cfg.opponent,
+            });
+            setActiveOnlineMatch(null);
+            setModal(null);
+            setScreen('playing');
+          }}
+          onOpenPrivateRoom={() => {
+            setRoomError(null);
+            setAutoJoinRoom(false);
+            setInviteFriendTarget(null);
+            setModal('private_room');
+          }}
+          onClose={() => {
+            setModal(null);
+          }}
+        />
+      )}
+
+      {modal === 'practice_setup' && (
+        <PracticeSetupModal
+          profile={profile}
+          settings={settings}
+          initialSubMode={practiceInitialSubMode}
+          onStart={(cfg) => {
+            setPracticeConfig(cfg);
+            setActiveOnlineMatch(null);
+            setModal(null);
+            setScreen('playing');
+          }}
+          onQuickEquip={handleQuickEquip}
+          onOpenArsenal={() => {
+            setShopTab('cue');
+            setModal('shop');
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'friends' && (
+        <FriendsModal
+          currentUid={profile.uid}
+          currentPlayerId={profile.playerId}
+          currentLocation={profile.location}
+          language={settings.language}
+          token={token}
+          isSupabaseAccount={isSupabaseAccount}
+          onLocationUpdated={(loc) => {
+            setProfile((prev) => (prev ? { ...prev, location: loc } : prev));
+          }}
+          onInviteToPrivateRoom={(target) => {
+            setRoomError(null);
+            setAutoJoinRoom(false);
+            setInviteFriendTarget(target || null);
+            setModal('private_room');
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'shop' && (
+        <ShopModal
+          profile={profile}
+          language={settings.language}
+          token={token}
+          isSupabaseAccount={isSupabaseAccount}
+          initialCategory={shopTab}
+          onProfileUpdate={(next) => {
+            setProfile(next);
+            if (!isSupabaseAccount && token) {
+              saveStoredGuestSession(token, next);
+            }
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'ranked' && (
+        <RankedMatchModal
+          token={token}
+          profile={profile}
+          language={settings.language}
+          onStartServerMatch={(matchPayload) => {
+            setActiveOnlineMatch(matchPayload as unknown as OnlineMatchInit);
+            setModal(null);
+            setScreen('playing');
+          }}
+          onOpenRankTiers={() => setShowRankTiers(true)}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'leaderboard' && (
+        <LeaderboardModal
+          currentUid={profile.uid}
+          language={settings.language}
+          token={token}
+          isSupabaseAccount={isSupabaseAccount}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'profile' && (
+        <ProfileModal
+          profile={profile}
+          language={settings.language}
+          token={token}
+          isSupabaseAccount={isSupabaseAccount}
+          onSaveProfile={handleSaveProfile}
+          onOpenRankTiers={() => setShowRankTiers(true)}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'settings' && (
+        <SettingsModal
+          profile={profile}
+          settings={settings}
+          isSupabaseAccount={isSupabaseAccount}
+          onUpdateSettings={handleUpdateSettings}
+          onEditProfile={() => setModal('profile')}
+          onLogout={handleLogout}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'daily_reward' && (
+        <DailyRewardModal
+          profile={profile}
+          language={settings.language}
+          token={token}
+          isSupabaseAccount={isSupabaseAccount}
+          onProfileUpdate={(next) => {
+            setProfile(next);
+            if (!isSupabaseAccount && token) {
+              saveStoredGuestSession(token, next);
+            }
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {showRankTiers && (
+        <RankTiersModal
+          language={settings.language}
+          rankPoints={profile.rankPoints ?? 0}
+          highestRankPoints={profile.highestRankPoints ?? 0}
+          onClose={() => setShowRankTiers(false)}
+        />
+      )}
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}

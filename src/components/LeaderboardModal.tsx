@@ -87,46 +87,43 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t(language, 'leaderboard')}
-        className="w-full max-w-2xl max-h-[88vh] liquid-metal-border glass-panel mafia-texture-surface rounded-3xl shadow-2xl flex flex-col overflow-hidden text-[#f4f1ea]"
+        className="w-full max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2.5">
-              <Trophy className="w-5 h-5 text-amber-400" />
-              <h2 className="font-display text-xl font-black text-[#f8f5ee]">{t(language, 'leaderboard')}</h2>
+              <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
+              <h2 className="font-display text-xl font-black text-[#f8f5ee] truncate">{t(language, 'leaderboard')}</h2>
             </div>
-            <p className="text-[11px] text-[#a69a87] mt-0.5">{t(language, 'realPlayersOnlyNote')}</p>
+            <p className="text-[11px] text-[#a69a87] mt-0.5 truncate">{t(language, 'realPlayersOnlyNote')}</p>
           </div>
           <button
             type="button"
             aria-label={isId ? 'Tutup Peringkat' : 'Close Leaderboard'}
             onClick={onClose}
-            className="w-9 h-9 rounded-full neu-inset text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="w-9 h-9 rounded-full neu-inset text-zinc-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="px-5 sm:px-6 pt-3.5 shrink-0">
-          <div className="grid grid-cols-4 gap-1.5 p-1 rounded-2xl neu-inset">
+          <div className="grid grid-cols-4 gap-1.5 zenn-segmented-track">
             {scopes.map((s) => (
               <button
                 key={s.id}
                 type="button"
+                data-selected={scope === s.id ? 'true' : 'false'}
                 onClick={() => {
                   audioEngine.playClick();
                   setScope(s.id);
                 }}
-                className={`py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                  scope === s.id
-                    ? 'neu-surface border border-amber-400/70 text-amber-300'
-                    : 'text-[#a69a87] hover:text-[#f4f1ea]'
-                }`}
+                className="zenn-option-pill py-2 px-1 text-xs font-bold cursor-pointer truncate text-center"
               >
                 {s.label}
               </button>
@@ -134,7 +131,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-2">
+        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-2.5">
           {loading ? (
             <div className="text-xs text-[#a69a87] py-8 text-center">
               {isId ? 'Memuat peringkat...' : 'Loading rankings...'}
@@ -150,9 +147,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               return (
                 <div
                   key={entry.uid}
-                  className={`flex items-center justify-between p-3 rounded-xl border ${
-                    isMe ? 'neu-surface border-amber-400/60' : 'neu-inset border-white/8'
-                  }`}
+                  data-selected={isMe ? 'true' : 'false'}
+                  className="zenn-option-card flex items-center justify-between p-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <span

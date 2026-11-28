@@ -14,7 +14,7 @@ export interface TableMeta {
   railTone: string;
   feltGlow: string;
   trimTone: string;
-  texture?: 'felt' | 'walnut' | 'marble' | 'crystal' | 'obsidian' | 'emerald';
+  texture?: 'felt' | 'walnut' | 'marble' | 'crystal' | 'obsidian' | 'emerald' | 'sapphire' | 'carbon';
 }
 
 export interface VenueMeta {
@@ -148,10 +148,13 @@ export interface ShopItemDef {
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;
+  wrapColor?: string;
+  cueStyle?: 'classic' | 'burl' | 'carbon' | 'gem' | 'pearl' | 'titanium' | 'royal';
   imageUrl?: string;
   cueStats?: CueStats;
   tableMeta?: TableMeta;
   venueMeta?: VenueMeta;
+  unlockTier?: RankTier;
 }
 
 export type RankTier = 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Master' | 'Grandmaster';
@@ -201,6 +204,7 @@ export interface UserProfile {
   rating: number;
   rankPoints: number;
   highestRankPoints: number;
+  claimedTierRewards?: RankTier[];
   wins: number;
   losses: number;
   matches: number;

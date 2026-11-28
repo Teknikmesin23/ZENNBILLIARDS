@@ -62,32 +62,38 @@ export const SpinControl: React.FC<SpinControlProps> = ({
   if (variant === 'compact') {
     return (
       <>
-        {/* Ultra-Clean Top-Right Glossy Cue Ball Icon ONLY (No "Center" box below!) */}
-        <button
-          type="button"
-          aria-label={t(language, 'spinTitle')}
-          data-testid="spin-control"
-          disabled={disabled}
-          onClick={() => {
-            if (!disabled) setModalOpen(true);
-          }}
-          className={`relative w-10 h-10 sm:w-11 sm:h-11 rounded-full border border-white/50 shadow-[0_6px_16px_rgba(0,0,0,0.65)] transition-transform active:scale-95 pointer-events-auto cursor-pointer ${
-            disabled ? 'opacity-50 cursor-not-allowed' : 'hover:scale-105'
+        {/* Integrated Mafia Obsidian-Brass Bevelled Cue Ball Dial */}
+        <div
+          className={`p-1 rounded-full bg-gradient-to-b from-[#1f2230] via-[#12151f] to-[#080a0f] border border-amber-400/45 shadow-[inset_0_2px_5px_rgba(0,0,0,0.85),0_6px_16px_rgba(0,0,0,0.68)] flex items-center justify-center transition-transform ${
+            disabled ? 'opacity-50' : 'hover:scale-105 hover:border-amber-300/75'
           }`}
-          style={{
-            background:
-              'radial-gradient(circle at 30% 26%, #ffffff 0%, #f1f5f9 52%, #cbd5e1 82%, #64748b 100%)',
-          }}
         >
-          {/* Red English target ring showing current cue ball contact offset */}
-          <span
-            className="absolute w-3 h-3 rounded-full border-[2.5px] border-red-600 shadow-sm pointer-events-none"
-            style={{
-              left: `calc(50% + ${spinX * 30}% - 6px)`,
-              top: `calc(50% - ${spinY * 30}% - 6px)`,
+          <button
+            type="button"
+            aria-label={t(language, 'spinTitle')}
+            data-testid="spin-control"
+            disabled={disabled}
+            onClick={() => {
+              if (!disabled) setModalOpen(true);
             }}
-          />
-        </button>
+            className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full border border-white/60 shadow-[inset_0_-2px_4px_rgba(15,23,42,0.38)] transition-transform active:scale-95 pointer-events-auto ${
+              disabled ? 'cursor-not-allowed' : 'cursor-pointer'
+            }`}
+            style={{
+              background:
+                'radial-gradient(circle at 30% 26%, #ffffff 0%, #f1f5f9 52%, #cbd5e1 82%, #64748b 100%)',
+            }}
+          >
+            {/* Red English target ring showing current cue ball contact offset */}
+            <span
+              className="absolute w-3 h-3 rounded-full border-[2.5px] border-red-600 shadow-sm pointer-events-none"
+              style={{
+                left: `calc(50% + ${spinX * 30}% - 6px)`,
+                top: `calc(50% - ${spinY * 30}% - 6px)`,
+              }}
+            />
+          </button>
+        </div>
 
         {/* Centered Giant 3D Cue Ball Spin Modal (Zero backdrop-blur over live felt!) */}
         {modalOpen && (
@@ -99,7 +105,7 @@ export const SpinControl: React.FC<SpinControlProps> = ({
             {/* Header Strip: Spin Label + 10-Bar Meter + Reset Button */}
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex items-center gap-3 px-4 py-2 rounded-2xl bg-[#101218] border border-white/15 shadow-2xl"
+              className="flex items-center gap-3 px-4 py-2 rounded-2xl bg-[#101218] border border-amber-400/25 shadow-2xl"
             >
               <span className="font-display text-sm sm:text-base font-black text-[#f4f1ea] tracking-wide">
                 {t(language, 'spinTitle')}
@@ -146,12 +152,16 @@ export const SpinControl: React.FC<SpinControlProps> = ({
                 if (disabled || e.buttons === 0) return;
                 updateFromPointer(e.clientX, e.clientY);
               }}
-              className="relative w-56 h-56 sm:w-72 sm:h-72 rounded-full shadow-[0_30px_70px_rgba(0,0,0,0.85)] cursor-pointer touch-none overflow-hidden"
+              className="relative w-56 h-56 sm:w-72 sm:h-72 rounded-full border-2 border-amber-300/35 shadow-[0_30px_70px_rgba(0,0,0,0.85)] cursor-pointer touch-none overflow-hidden"
               style={{
                 background:
                   'radial-gradient(circle at 34% 28%, #ffffff 0%, #f8fafc 44%, #e2e8f0 74%, #94a3b8 94%, #64748b 100%)',
               }}
             >
+              {/* Faint Pro Precision Crosshairs */}
+              <div className="absolute inset-x-8 top-1/2 h-px bg-slate-400/25 pointer-events-none" />
+              <div className="absolute inset-y-8 left-1/2 w-px bg-slate-400/25 pointer-events-none" />
+
               {/* Realistic Studio Window Specular Highlight */}
               <div
                 className="absolute top-[7%] right-[12%] w-[44%] h-[28%] rounded-full pointer-events-none opacity-80"

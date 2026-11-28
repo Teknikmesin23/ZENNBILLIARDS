@@ -7,11 +7,12 @@ import {
   generateRandomPlayerId,
   isFormattedNineDigitPlayerId,
 } from '../game/playerId.ts';
-import { normalizePlayerStats } from '../game/rank.ts';
+import { normalizeClaimedTierRewards, normalizePlayerStats } from '../game/rank.ts';
 import type {
   AuthProviderType,
   PlayerLocation,
   PlayerStatsSummary,
+  RankTier,
   UserProfile,
   UserSettings,
 } from '../game/types.ts';
@@ -40,6 +41,7 @@ export interface SupabaseLocalProfileExtras {
   lastDailyClaim?: string;
   location?: PlayerLocation;
   highestRankPoints?: number;
+  claimedTierRewards?: RankTier[];
 }
 
 const EXTRAS_KEY_PREFIX = 'zenn_billiard_supa_extras_v1_';
@@ -230,6 +232,9 @@ export function mapProfileRowToUserProfile(
       rankPoints,
       extras.highestRankPoints ?? num('highest_rank_points', 'highestRankPoints', rankPoints, 0),
     ),
+    claimedTierRewards: normalizeClaimedTierRewards(
+      extras.claimedTierRewards ?? row.claimed_tier_rewards ?? row.claimedTierRewards,
+    ),
     wins: extras.wins ?? num('wins', 'wins', 0, 0),
     losses: extras.losses ?? num('losses', 'losses', 0, 0),
     matches: extras.matches ?? num('matches', 'matches', 0, 0),
@@ -312,3 +317,44 @@ export function isSupabaseRoomCodeError(message: string):
   }
   return null;
 }
+
+export interface ParsedOAuthCallbackError {
+  code: string;
+  description: string;
+  isGoogle403: boolean;
+}
+
+export function parseOAuthCallbackError(search: string, hash: string): ParsedOAuthCallbackError | null {
+  const searchParams = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const hashClean = hash.startsWith('#') ? hash.slice(1) : hash;
+  const hashParams = new URLSearchParams(hashClean.includes('=') ? hashClean : '');
+
+  const errorCode =
+    searchParams.get('error_code') ||
+    searchParams.get('error') ||
+    hashParams.get('error_code') ||
+    hashParams.get('error') ||
+    '';
+  const rawDesc =
+    searchParams.get('error_description') ||
+    hashParams.get('error_description') ||
+    '';
+
+  if (!errorCode && !rawDesc) return null;
+
+  const decodedDesc = rawDesc.replace(/\+/g, ' ').trim();
+  const combined = `${errorCode} ${decodedDesc}`.toLowerCase();
+  const isGoogle403 =
+    combined.includes('403') ||
+    combined.includes('access_denied') ||
+    combined.includes('org_internal') ||
+    combined.includes('disallowed_useragent') ||
+    combined.includes('unable to exchange external code');
+
+  return {
+    code: errorCode || 'oauth_error',
+    description: decodedDesc,
+    isGoogle403,
+  };
+}
+

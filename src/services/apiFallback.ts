@@ -2,8 +2,8 @@ import { DAILY_REWARD_SCHEDULE, DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '.
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
 import { generateRandomPlayerId, isFormattedNineDigitPlayerId } from '../game/playerId.ts';
-import { normalizePlayerStats } from '../game/rank.ts';
-import type { UserProfile, UserSettings } from '../game/types.ts';
+import { applyClaimTierReward, normalizeClaimedTierRewards, normalizePlayerStats } from '../game/rank.ts';
+import type { RankTier, UserProfile, UserSettings } from '../game/types.ts';
 
 export const STATIC_STARTER_COINS = 15000;
 const LOCAL_PROFILE_STORAGE_KEY = 'zenn_billiard_local_profile_v1';
@@ -93,6 +93,7 @@ export function normalizeProfileDefaults(raw: UserProfile): UserProfile {
       typeof raw.highestRankPoints === 'number' && Number.isFinite(raw.highestRankPoints)
         ? Math.max(0, Math.floor(raw.highestRankPoints))
         : 0,
+    claimedTierRewards: normalizeClaimedTierRewards(raw.claimedTierRewards),
     stats: normalizePlayerStats(raw.stats),
   };
 }
@@ -232,6 +233,10 @@ export function applyLocalShopPurchase(
   const owned = new Set(profile.ownedItems || []);
   let coins = profile.coins;
 
+  if (!owned.has(item.id) && item.unlockTier) {
+    return { ok: false, error: 'Unlock via Ranked Tier Rewards' };
+  }
+
   if (!owned.has(item.id) && item.price > 0) {
     if (coins < item.price) {
       return { ok: false, error: 'Not enough coins' };
@@ -258,4 +263,15 @@ export function applyLocalShopPurchase(
     saveStoredLocalGuestProfile(updated);
   }
   return { ok: true, profile: updated };
+}
+
+export function applyLocalTierRewardClaim(
+  profile: UserProfile,
+  tier: RankTier,
+): ReturnType<typeof applyClaimTierReward> {
+  const res = applyClaimTierReward(profile, tier);
+  if (res.ok && profile.uid.startsWith('local_guest_')) {
+    saveStoredLocalGuestProfile(res.profile);
+  }
+  return res;
 }

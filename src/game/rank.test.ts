@@ -115,3 +115,92 @@ test('Completed match stats track 8 Ball, 9 Ball, Ranked, vs Players, and vs Bot
   assert.equal(stats.vsBots.wins, 1);
   assert.equal(stats.vsPlayers.losses, 1);
 });
+
+import {
+  applyClaimTierReward,
+  formatRankTierRange,
+  getClaimableTierRewardsCount,
+  getDivisionProgressState,
+  getNextRankStep,
+  getRankedWinRatePct,
+  getTierRewardStatus,
+  RANK_TIER_REWARDS,
+} from './rank.ts';
+import type { UserProfile } from './types.ts';
+
+test('Rank Hub helpers resolve division state, next step, tier ranges, and ranked win rate', () => {
+  assert.equal(getDivisionProgressState(0, RANK_STEPS[0]), 'current');
+  assert.equal(getDivisionProgressState(0, RANK_STEPS[1]), 'locked');
+  assert.equal(getDivisionProgressState(350, RANK_STEPS[0]), 'completed');
+  assert.equal(getDivisionProgressState(350, RANK_STEPS[3]), 'current');
+  assert.equal(getDivisionProgressState(350, RANK_STEPS[4]), 'locked');
+
+  assert.equal(getNextRankStep(0)?.label, 'Silver II');
+  assert.equal(getNextRankStep(5850)?.label, 'Grandmaster MAX');
+  assert.equal(getNextRankStep(6200), null);
+
+  assert.equal(formatRankTierRange(RANK_TIER_GROUPS[0]), '0 – 299 RP');
+  assert.equal(formatRankTierRange(RANK_TIER_GROUPS[5]), '6,200+ RP');
+
+  assert.equal(getRankedWinRatePct(null), 0);
+  assert.equal(
+    getRankedWinRatePct({
+      ...createEmptyPlayerStats(),
+      ranked: { matches: 10, wins: 7, losses: 3 },
+    }),
+    70,
+  );
+});
+
+test('Tier Promotion Rewards verify peak RP eligibility, grant coins + avatar + frame, and block duplicate claims', () => {
+  assert.equal(RANK_TIER_REWARDS.length, 6);
+
+  const baseProfile: UserProfile = {
+    uid: 'u_test',
+    playerId: '123456789',
+    username: 'ZennPlayer',
+    avatar: 'avatar_ace',
+    frame: 'frame_bronze',
+    equippedCue: 'cue_basic',
+    equippedTable: 'table_tournament_blue',
+    equippedEffect: 'effect_classic',
+    ownedItems: ['cue_basic', 'table_tournament_blue', 'avatar_ace', 'frame_bronze'],
+    level: 1,
+    xp: 0,
+    coins: 1000,
+    rating: 1200,
+    rankPoints: 350,
+    highestRankPoints: 950,
+    claimedTierRewards: [],
+    wins: 0,
+    losses: 0,
+    matches: 0,
+    stats: createEmptyPlayerStats(),
+    dailyStreak: 0,
+    lastDailyClaim: '',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  assert.equal(getTierRewardStatus(baseProfile, 'Silver'), 'claimable');
+  assert.equal(getTierRewardStatus(baseProfile, 'Gold'), 'claimable');
+  assert.equal(getTierRewardStatus(baseProfile, 'Platinum'), 'claimable');
+  assert.equal(getTierRewardStatus(baseProfile, 'Diamond'), 'locked');
+  assert.equal(getClaimableTierRewardsCount(baseProfile), 3);
+
+  const lockedAttempt = applyClaimTierReward(baseProfile, 'Diamond');
+  assert.equal(lockedAttempt.ok, false);
+
+  const platClaim = applyClaimTierReward(baseProfile, 'Platinum');
+  assert.equal(platClaim.ok, true);
+  if (platClaim.ok) {
+    assert.equal(platClaim.profile.coins, 4500);
+    assert.ok(platClaim.profile.ownedItems.includes('avatar_tier_platinum'));
+    assert.ok(platClaim.profile.ownedItems.includes('frame_platinum_prism'));
+    assert.deepEqual(platClaim.profile.claimedTierRewards, ['Platinum']);
+    assert.equal(getClaimableTierRewardsCount(platClaim.profile), 2);
+
+    const dupAttempt = applyClaimTierReward(platClaim.profile, 'Platinum');
+    assert.equal(dupAttempt.ok, false);
+  }
+});

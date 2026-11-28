@@ -514,100 +514,168 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
           const tableTexture = tableItem.tableMeta?.texture || 'felt';
           const isLightSurface = tableTexture === 'marble';
 
-          // 1. Sculpted Polished Wood/Ebony/Marble/Crystal Cabinet Outer Frame
+          // 1. Deep 3D Beveled Outer Cabinet Frame & Mitered Hardwood/Carbon/Stone Apron
+          cctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+          cctx.beginPath();
+          cctx.roundRect(2, 6, LOGICAL_W - 4, LOGICAL_H - 4, 34);
+          cctx.fill();
+
           const outerGrad = cctx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
-          outerGrad.addColorStop(0, tableItem.secondaryColor);
-          outerGrad.addColorStop(0.32, railTone);
-          outerGrad.addColorStop(0.68, railTone);
+          outerGrad.addColorStop(0, railTone);
+          outerGrad.addColorStop(0.28, tableItem.secondaryColor);
+          outerGrad.addColorStop(0.65, railTone);
           outerGrad.addColorStop(1, tableItem.secondaryColor);
           cctx.fillStyle = outerGrad;
           cctx.beginPath();
           cctx.roundRect(4, 4, LOGICAL_W - 8, LOGICAL_H - 8, 32);
           cctx.fill();
 
-          // Bespoke rail texture details (Walnut burl / Marble veining / Crystal facets / Obsidian trim)
+          // Bespoke rail material textures (Walnut / Marble / Crystal / Carbon / Obsidian / Sapphire / Emerald)
           cctx.save();
           cctx.beginPath();
           cctx.roundRect(4, 4, LOGICAL_W - 8, LOGICAL_H - 8, 32);
           cctx.clip();
+
+          // Subtle overhead architectural rail lighting gradient (top lighter, bottom deeper 3D lip)
+          const railDepthGrad = cctx.createLinearGradient(0, 4, 0, LOGICAL_H - 4);
+          railDepthGrad.addColorStop(0, 'rgba(255,255,255,0.14)');
+          railDepthGrad.addColorStop(0.18, 'rgba(255,255,255,0.03)');
+          railDepthGrad.addColorStop(0.84, 'rgba(0,0,0,0.05)');
+          railDepthGrad.addColorStop(1, 'rgba(0,0,0,0.34)');
+          cctx.fillStyle = railDepthGrad;
+          cctx.fillRect(4, 4, LOGICAL_W - 8, LOGICAL_H - 8);
+
           if (tableTexture === 'walnut') {
-            cctx.strokeStyle = 'rgba(26, 10, 4, 0.34)';
+            cctx.strokeStyle = 'rgba(26, 10, 4, 0.36)';
             cctx.lineWidth = 2;
-            for (let gx = -120; gx < LOGICAL_W + 120; gx += 28) {
+            for (let gx = -120; gx < LOGICAL_W + 120; gx += 26) {
               cctx.beginPath();
               cctx.moveTo(gx, 0);
               cctx.bezierCurveTo(gx + 34, LOGICAL_H * 0.3, gx - 24, LOGICAL_H * 0.7, gx + 18, LOGICAL_H);
               cctx.stroke();
             }
           } else if (tableTexture === 'marble') {
-            cctx.strokeStyle = 'rgba(100, 116, 139, 0.24)';
-            cctx.lineWidth = 1.6;
-            for (let mx = 0; mx < LOGICAL_W; mx += 110) {
+            cctx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
+            cctx.lineWidth = 1.8;
+            for (let mx = -40; mx < LOGICAL_W + 60; mx += 96) {
               cctx.beginPath();
               cctx.moveTo(mx, 0);
-              cctx.quadraticCurveTo(mx + 45, LOGICAL_H * 0.45, mx - 16, LOGICAL_H);
+              cctx.quadraticCurveTo(mx + 48, LOGICAL_H * 0.45, mx - 20, LOGICAL_H);
+              cctx.stroke();
+            }
+            cctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
+            cctx.lineWidth = 1;
+            for (let mx = 30; mx < LOGICAL_W; mx += 180) {
+              cctx.beginPath();
+              cctx.moveTo(mx, 0);
+              cctx.quadraticCurveTo(mx - 30, LOGICAL_H * 0.52, mx + 24, LOGICAL_H);
               cctx.stroke();
             }
           } else if (tableTexture === 'crystal') {
-            const crystalSheen = cctx.createLinearGradient(0, 0, LOGICAL_W, 0);
-            crystalSheen.addColorStop(0, 'rgba(103, 232, 249, 0.05)');
-            crystalSheen.addColorStop(0.5, 'rgba(236, 254, 255, 0.16)');
-            crystalSheen.addColorStop(1, 'rgba(103, 232, 249, 0.05)');
+            const crystalSheen = cctx.createLinearGradient(0, 0, LOGICAL_W, LOGICAL_H);
+            crystalSheen.addColorStop(0, 'rgba(103, 232, 249, 0.08)');
+            crystalSheen.addColorStop(0.35, 'rgba(236, 254, 255, 0.2)');
+            crystalSheen.addColorStop(0.65, 'rgba(34, 211, 238, 0.06)');
+            crystalSheen.addColorStop(1, 'rgba(236, 254, 255, 0.16)');
             cctx.fillStyle = crystalSheen;
+            cctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+          } else if (tableTexture === 'carbon') {
+            cctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
+            for (let y = 0; y < LOGICAL_H; y += 8) {
+              for (let x = (y % 16 === 0 ? 0 : 4); x < LOGICAL_W; x += 8) {
+                cctx.fillRect(x, y, 4, 4);
+              }
+            }
+          } else if (tableTexture === 'sapphire') {
+            const sapSheen = cctx.createLinearGradient(0, 0, LOGICAL_W, 0);
+            sapSheen.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
+            sapSheen.addColorStop(0.5, 'rgba(186, 230, 253, 0.14)');
+            sapSheen.addColorStop(1, 'rgba(56, 189, 248, 0.05)');
+            cctx.fillStyle = sapSheen;
             cctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
           }
           cctx.restore();
 
-          // Specular outer bezel line
+          // Mitered 45° corner joint lines on wood/stone rails
+          cctx.strokeStyle = isLightSurface ? 'rgba(15, 23, 42, 0.18)' : 'rgba(0, 0, 0, 0.36)';
+          cctx.lineWidth = 1.5;
+          cctx.beginPath();
+          cctx.moveTo(14, 14); cctx.lineTo(RAIL_PAD - 8, RAIL_PAD - 8);
+          cctx.moveTo(LOGICAL_W - 14, 14); cctx.lineTo(LOGICAL_W - RAIL_PAD + 8, RAIL_PAD - 8);
+          cctx.moveTo(14, LOGICAL_H - 14); cctx.lineTo(RAIL_PAD - 8, LOGICAL_H - RAIL_PAD + 8);
+          cctx.moveTo(LOGICAL_W - 14, LOGICAL_H - 14); cctx.lineTo(LOGICAL_W - RAIL_PAD + 8, LOGICAL_H - RAIL_PAD + 8);
+          cctx.stroke();
+
+          // Specular outer bezel line & inner recessed pinstripe
           cctx.strokeStyle =
-            tableTexture === 'obsidian'
-              ? 'rgba(245, 158, 11, 0.42)'
-              : isLightSurface
-                ? 'rgba(15, 23, 42, 0.22)'
-                : 'rgba(255,255,255,0.18)';
+            tableTexture === 'obsidian' || tableTexture === 'carbon'
+              ? 'rgba(245, 158, 11, 0.46)'
+              : tableTexture === 'sapphire'
+                ? 'rgba(125, 211, 252, 0.42)'
+                : isLightSurface
+                  ? 'rgba(15, 23, 42, 0.24)'
+                  : 'rgba(255,255,255,0.2)';
           cctx.lineWidth = 2;
           cctx.beginPath();
           cctx.roundRect(6, 6, LOGICAL_W - 12, LOGICAL_H - 12, 30);
           cctx.stroke();
 
-          // Ornate Sculpted Corner & Side Metallic Plates (Chrome/Gold tournament finish)
-          const drawCornerPlate = (x: number, y: number, w: number, h: number, r: number) => {
+          // Ornate Sculpted Corner & Side Metallic Plates with countersunk rivets
+          const isCoolPlate = tableTexture === 'sapphire' || tableTexture === 'crystal';
+          const drawCornerPlate = (x: number, y: number, w: number, h: number, r: number, rivetX: number, rivetY: number) => {
             const g = cctx.createLinearGradient(x, y, x + w, y + h);
-            g.addColorStop(0, trimTone);
-            g.addColorStop(0.35, tableItem.accentColor);
-            g.addColorStop(0.75, '#64748b');
-            g.addColorStop(1, '#1e293b');
+            if (isCoolPlate) {
+              g.addColorStop(0, trimTone);
+              g.addColorStop(0.35, '#94a3b8');
+              g.addColorStop(0.75, '#475569');
+              g.addColorStop(1, '#1e293b');
+            } else {
+              g.addColorStop(0, trimTone);
+              g.addColorStop(0.32, tableItem.accentColor);
+              g.addColorStop(0.68, '#8a5d14');
+              g.addColorStop(1, '#2b1a06');
+            }
             cctx.fillStyle = g;
             cctx.beginPath();
             cctx.roundRect(x, y, w, h, r);
             cctx.fill();
 
-            cctx.strokeStyle = 'rgba(255,255,255,0.45)';
+            cctx.strokeStyle = 'rgba(255,255,255,0.42)';
             cctx.lineWidth = 1.2;
             cctx.stroke();
-          };
-          drawCornerPlate(4, 4, 72, 72, 26);
-          drawCornerPlate(LOGICAL_W - 76, 4, 72, 72, 26);
-          drawCornerPlate(4, LOGICAL_H - 76, 72, 72, 26);
-          drawCornerPlate(LOGICAL_W - 76, LOGICAL_H - 76, 72, 72, 26);
-          drawCornerPlate(LOGICAL_W / 2 - 34, 4, 68, 28, 8);
-          drawCornerPlate(LOGICAL_W / 2 - 34, LOGICAL_H - 32, 68, 28, 8);
 
-          // Inner dark cushion trim rim
-          cctx.fillStyle = isLightSurface ? '#64748b' : '#0b1630';
+            cctx.fillStyle = 'rgba(15,23,42,0.58)';
+            cctx.beginPath();
+            cctx.arc(rivetX, rivetY, 2.2, 0, Math.PI * 2);
+            cctx.fill();
+          };
+          drawCornerPlate(4, 4, 74, 74, 27, 22, 22);
+          drawCornerPlate(LOGICAL_W - 78, 4, 74, 74, 27, LOGICAL_W - 22, 22);
+          drawCornerPlate(4, LOGICAL_H - 78, 74, 74, 27, 22, LOGICAL_H - 22);
+          drawCornerPlate(LOGICAL_W - 78, LOGICAL_H - 78, 74, 74, 27, LOGICAL_W - 22, LOGICAL_H - 22);
+          drawCornerPlate(LOGICAL_W / 2 - 36, 4, 72, 28, 9, LOGICAL_W / 2 - 22, 14);
+          drawCornerPlate(LOGICAL_W / 2 - 36, LOGICAL_H - 32, 72, 28, 9, LOGICAL_W / 2 + 22, LOGICAL_H - 14);
+
+          // Inner recessed dark cushion lip molding
+          cctx.fillStyle = isLightSurface ? '#475569' : '#090e1a';
           cctx.beginPath();
-          cctx.roundRect(RAIL_PAD - 15, RAIL_PAD - 15, TABLE_WIDTH + 30, TABLE_HEIGHT + 30, 14);
+          cctx.roundRect(RAIL_PAD - 16, RAIL_PAD - 16, TABLE_WIDTH + 32, TABLE_HEIGHT + 32, 14);
           cctx.fill();
 
-          if (tableTexture === 'obsidian' || tableTexture === 'emerald') {
-            cctx.strokeStyle = tableTexture === 'obsidian' ? 'rgba(251, 191, 36, 0.35)' : 'rgba(250, 204, 21, 0.28)';
+          if (tableTexture === 'obsidian' || tableTexture === 'emerald' || tableTexture === 'carbon' || tableTexture === 'sapphire') {
+            cctx.strokeStyle =
+              tableTexture === 'sapphire'
+                ? 'rgba(56, 189, 248, 0.36)'
+                : tableTexture === 'emerald'
+                  ? 'rgba(250, 204, 21, 0.32)'
+                  : 'rgba(251, 191, 36, 0.38)';
             cctx.lineWidth = 1.2;
             cctx.beginPath();
             cctx.roundRect(RAIL_PAD - 12, RAIL_PAD - 12, TABLE_WIDTH + 24, TABLE_HEIGHT + 24, 12);
             cctx.stroke();
           }
 
-          // 2. Playing Surface (Tournament Worsted Felt with HDR Overhead Studio Bloom)
+          // 2. Playing Surface (Tournament Worsted Felt with Overhead Mafia Club Pendant Spotlight)
           cctx.save();
           cctx.translate(RAIL_PAD, RAIL_PAD);
           const pattern = highQuality
@@ -616,48 +684,67 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
           cctx.fillStyle = pattern || tableItem.primaryColor;
           cctx.fillRect(0, 0, TABLE_WIDTH, TABLE_HEIGHT);
 
-          const bloomStrength = p.settings.graphicsQuality === 'high' ? 0.62 : highQuality ? 0.48 : 0.25;
+          const bloomStrength = p.settings.graphicsQuality === 'high' ? 0.64 : highQuality ? 0.5 : 0.28;
           const glowLight = cctx.createRadialGradient(
             TABLE_WIDTH * 0.5,
             TABLE_HEIGHT * 0.48,
-            36,
+            34,
             TABLE_WIDTH * 0.5,
             TABLE_HEIGHT * 0.5,
             TABLE_WIDTH * 0.72,
           );
           glowLight.addColorStop(0, feltGlow);
-          glowLight.addColorStop(0.5, 'rgba(255,255,255,0.06)');
+          glowLight.addColorStop(0.45, 'rgba(255,255,255,0.07)');
           glowLight.addColorStop(0.75, 'rgba(0,0,0,0)');
-          glowLight.addColorStop(1, isLightSurface ? 'rgba(15,23,42,0.18)' : 'rgba(0,0,0,0.36)');
+          glowLight.addColorStop(1, isLightSurface ? 'rgba(15,23,42,0.22)' : 'rgba(0,0,0,0.4)');
           cctx.globalAlpha = bloomStrength;
           cctx.fillStyle = glowLight;
           cctx.fillRect(0, 0, TABLE_WIDTH, TABLE_HEIGHT);
           cctx.globalAlpha = 1;
 
-          // Inner cushion bevel shadow
-          cctx.strokeStyle = isLightSurface ? 'rgba(15,23,42,0.34)' : 'rgba(0,0,0,0.5)';
-          cctx.lineWidth = 9;
+          // 3D Sloped Cushion Nose Edges & Deep Inner Bevel Shadow
+          cctx.strokeStyle = isLightSurface ? 'rgba(15,23,42,0.34)' : 'rgba(0,0,0,0.56)';
+          cctx.lineWidth = 11;
           cctx.strokeRect(-4, -4, TABLE_WIDTH + 8, TABLE_HEIGHT + 8);
 
-          // Baulk / Headstring line & Foot spot
-          cctx.strokeStyle = isLightSurface ? 'rgba(15,23,42,0.28)' : 'rgba(255,255,255,0.22)';
+          cctx.strokeStyle = 'rgba(255,255,255,0.12)';
+          cctx.lineWidth = 1.4;
+          cctx.strokeRect(0.5, 0.5, TABLE_WIDTH - 1, TABLE_HEIGHT - 1);
+
+          // Baulk / Headstring line, Subtle Baulk D-Arc, & Foot Spot Ring
+          cctx.strokeStyle = isLightSurface ? 'rgba(15,23,42,0.3)' : 'rgba(255,255,255,0.22)';
           cctx.lineWidth = 1.5;
           cctx.beginPath();
           cctx.moveTo(HEADSTRING_X, 0);
           cctx.lineTo(HEADSTRING_X, TABLE_HEIGHT);
           cctx.stroke();
 
-          cctx.fillStyle = isLightSurface ? 'rgba(15,23,42,0.34)' : 'rgba(255,255,255,0.26)';
+          cctx.beginPath();
+          cctx.arc(HEADSTRING_X, TABLE_HEIGHT / 2, 74, Math.PI * 0.5, Math.PI * 1.5);
+          cctx.stroke();
+
+          cctx.fillStyle = isLightSurface ? 'rgba(15,23,42,0.34)' : 'rgba(255,255,255,0.28)';
           cctx.beginPath();
           cctx.arc(735, TABLE_HEIGHT / 2, 4, 0, Math.PI * 2);
           cctx.fill();
+          cctx.beginPath();
+          cctx.arc(735, TABLE_HEIGHT / 2, 10, 0, Math.PI * 2);
+          cctx.stroke();
 
-          // 3. Six Recessed Leather Pockets
+          // 3. Six Recessed Stitched Leather Pockets
           for (const pocket of POCKETS) {
-            cctx.fillStyle = '#18100c';
+            cctx.fillStyle = '#140c08';
             cctx.beginPath();
-            cctx.arc(pocket.x, pocket.y, pocket.radius + 6, 0, Math.PI * 2);
+            cctx.arc(pocket.x, pocket.y, pocket.radius + 7, 0, Math.PI * 2);
             cctx.fill();
+
+            cctx.strokeStyle = 'rgba(232,199,130,0.18)';
+            cctx.lineWidth = 1;
+            cctx.setLineDash([3, 3]);
+            cctx.beginPath();
+            cctx.arc(pocket.x, pocket.y, pocket.radius + 4, 0, Math.PI * 2);
+            cctx.stroke();
+            cctx.setLineDash([]);
 
             const wellGrad = cctx.createRadialGradient(
               pocket.x,
@@ -667,8 +754,8 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
               pocket.y,
               pocket.radius,
             );
-            wellGrad.addColorStop(0, '#030712');
-            wellGrad.addColorStop(0.75, '#0b1224');
+            wellGrad.addColorStop(0, '#020408');
+            wellGrad.addColorStop(0.7, '#090f1d');
             wellGrad.addColorStop(1, '#1e293b');
             cctx.fillStyle = wellGrad;
             cctx.beginPath();
@@ -676,32 +763,40 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
             cctx.fill();
           }
 
-          // 4. Diamond Rail Sights on outer wood frame
+          // 4. Dual-Bevel Diamond Rail Sights on outer wood frame
           const drawDiamond = (cx: number, cy: number) => {
             cctx.save();
             cctx.translate(cx, cy);
             cctx.fillStyle = tableItem.accentColor;
             cctx.beginPath();
-            cctx.moveTo(0, -5);
-            cctx.lineTo(5, 0);
-            cctx.lineTo(0, 5);
-            cctx.lineTo(-5, 0);
+            cctx.moveTo(0, -5.5);
+            cctx.lineTo(5.5, 0);
+            cctx.lineTo(0, 5.5);
+            cctx.lineTo(-5.5, 0);
             cctx.closePath();
             cctx.fill();
-            cctx.strokeStyle = 'rgba(255,255,255,0.35)';
+            cctx.fillStyle = 'rgba(255,255,255,0.45)';
+            cctx.beginPath();
+            cctx.moveTo(0, -3);
+            cctx.lineTo(3, 0);
+            cctx.lineTo(0, 0);
+            cctx.lineTo(-3, 0);
+            cctx.closePath();
+            cctx.fill();
+            cctx.strokeStyle = 'rgba(0,0,0,0.45)';
             cctx.lineWidth = 0.8;
             cctx.stroke();
             cctx.restore();
           };
           const sightXs = [125, 250, 375, 625, 750, 875];
           for (const sx of sightXs) {
-            drawDiamond(sx, -32);
-            drawDiamond(sx, TABLE_HEIGHT + 32);
+            drawDiamond(sx, -34);
+            drawDiamond(sx, TABLE_HEIGHT + 34);
           }
           const sightYs = [125, 250, 375];
           for (const sy of sightYs) {
-            drawDiamond(-32, sy);
-            drawDiamond(TABLE_WIDTH + 32, sy);
+            drawDiamond(-34, sy);
+            drawDiamond(TABLE_WIDTH + 34, sy);
           }
 
           cctx.restore();
@@ -738,9 +833,9 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         ctx.translate(ball.x, ball.y);
 
         if (!ball.pocketed) {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
           ctx.beginPath();
-          ctx.arc(3.4, 4.4, r * 1.03, 0, Math.PI * 2);
+          ctx.ellipse(3.2, 4.6, r * 1.06, r * 0.96, 0.22, 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -790,19 +885,27 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         }
 
         const shade = ctx.createRadialGradient(-r * 0.36, -r * 0.36, r * 0.08, 0, 0, r);
-        shade.addColorStop(0, 'rgba(255,255,255,0.68)');
-        shade.addColorStop(0.22, 'rgba(255,255,255,0.16)');
-        shade.addColorStop(0.74, 'rgba(0,0,0,0.06)');
-        shade.addColorStop(1, 'rgba(0,0,0,0.44)');
+        shade.addColorStop(0, 'rgba(255,255,255,0.72)');
+        shade.addColorStop(0.24, 'rgba(255,255,255,0.16)');
+        shade.addColorStop(0.72, 'rgba(0,0,0,0.08)');
+        shade.addColorStop(1, 'rgba(0,0,0,0.48)');
         ctx.fillStyle = shade;
         ctx.beginPath();
         ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.fill();
 
         if (highQuality && !ball.pocketed) {
-          ctx.fillStyle = 'rgba(255,255,255,0.45)';
+          // Subtle bottom rim bounce from felt illumination + crisp studio key highlight
+          ctx.fillStyle = tableItem.tableMeta?.feltGlow || tableItem.primaryColor;
+          ctx.globalAlpha = 0.14 * alpha;
           ctx.beginPath();
-          ctx.ellipse(-r * 0.34, -r * 0.36, r * 0.22, r * 0.14, -Math.PI / 4, 0, Math.PI * 2);
+          ctx.ellipse(0, r * 0.72, r * 0.68, r * 0.24, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = alpha;
+
+          ctx.fillStyle = 'rgba(255,255,255,0.52)';
+          ctx.beginPath();
+          ctx.ellipse(-r * 0.34, -r * 0.36, r * 0.23, r * 0.14, -Math.PI / 4, 0, Math.PI * 2);
           ctx.fill();
         }
 
@@ -988,115 +1091,145 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         }
         ctx.restore();
 
-        // Full-Length Tournament Cue Stick (580px realistic proportional cue)
+        // Full-Length Tournament Cue Stick (595px realistic proportional 3D cue)
         const pullback = p.power * 145 - strikeFlashRef.current * 28;
         const tipDist = BALL_RADIUS + 11 + Math.max(-5, pullback);
-        const cueLength = 580;
-        const shaftEnd = 310;
+        const cueLength = 595;
+        const shaftEnd = 318;
+        const cueStyle = cueItem.cueStyle || 'classic';
+        const wrapColor = cueItem.wrapColor || 'rgba(0,0,0,0.42)';
 
         ctx.save();
         ctx.translate(cue.x, cue.y);
         ctx.rotate(p.aimAngle + Math.PI);
 
         // Soft cast shadow on felt
-        ctx.fillStyle = 'rgba(0,0,0,0.42)';
+        ctx.fillStyle = 'rgba(0,0,0,0.44)';
         ctx.beginPath();
-        ctx.moveTo(tipDist, 3.5);
-        ctx.lineTo(tipDist + cueLength, 8);
-        ctx.lineTo(tipDist + cueLength, 13.5);
-        ctx.lineTo(tipDist, 7);
+        ctx.moveTo(tipDist, 3.8);
+        ctx.lineTo(tipDist + cueLength, 8.4);
+        ctx.lineTo(tipDist + cueLength, 14.2);
+        ctx.lineTo(tipDist, 7.2);
         ctx.closePath();
         ctx.fill();
 
-        // Blue Chalk Tip
-        ctx.fillStyle = '#38bdf8';
+        // Chalked Pro Tip
+        ctx.fillStyle = cueStyle === 'royal' || cueStyle === 'burl' ? '#0ea5e9' : '#38bdf8';
         ctx.beginPath();
         ctx.roundRect(tipDist, -2.3, 5, 4.6, 1.5);
         ctx.fill();
 
-        // Ivory Ferrule
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(tipDist + 5, -2.5, 11, 5.0);
+        // Ivory / Titanium Ferrule
+        ctx.fillStyle = cueStyle === 'titanium' ? '#cbd5e1' : '#f8fafc';
+        ctx.fillRect(tipDist + 5, -2.5, 11.5, 5.0);
+        ctx.fillStyle = 'rgba(0,0,0,0.18)';
+        ctx.fillRect(tipDist + 5, 1.2, 11.5, 1.3);
 
-        // Tapered Shaft (Maple / Carbon / Gold finish)
-        const shaftGrad = ctx.createLinearGradient(tipDist + 16, -4, tipDist + 16, 4);
+        // Tapered Cylindrical 3D Shaft
+        const shaftGrad = ctx.createLinearGradient(0, -4.5, 0, 4.5);
         shaftGrad.addColorStop(0, cueItem.primaryColor);
-        shaftGrad.addColorStop(0.35, '#ffffff66');
-        shaftGrad.addColorStop(0.55, cueItem.primaryColor);
-        shaftGrad.addColorStop(1, '#00000055');
+        shaftGrad.addColorStop(0.28, 'rgba(255,255,255,0.48)');
+        shaftGrad.addColorStop(0.58, cueItem.primaryColor);
+        shaftGrad.addColorStop(1, 'rgba(0,0,0,0.38)');
         ctx.fillStyle = cueItem.primaryColor;
         ctx.beginPath();
-        ctx.moveTo(tipDist + 16, -2.5);
+        ctx.moveTo(tipDist + 16.5, -2.5);
         ctx.lineTo(tipDist + shaftEnd, -4.4);
         ctx.lineTo(tipDist + shaftEnd, 4.4);
-        ctx.lineTo(tipDist + 16, 2.5);
+        ctx.lineTo(tipDist + 16.5, 2.5);
         ctx.closePath();
         ctx.fill();
-
         ctx.fillStyle = shaftGrad;
         ctx.fill();
 
-        // Joint Collar & Inlay Rings
+        // Joint Collar & Twin Precision Rings
         ctx.fillStyle = cueItem.accentColor;
-        ctx.fillRect(tipDist + shaftEnd - 3, -4.6, 9, 9.2);
+        ctx.fillRect(tipDist + shaftEnd - 3, -4.7, 10, 9.4);
+        ctx.fillStyle = '#09090b';
+        ctx.fillRect(tipDist + shaftEnd + 1, -4.7, 2, 9.4);
 
-        // Tapered Butt / Handle
-        const buttGrad = ctx.createLinearGradient(tipDist + shaftEnd + 6, -6, tipDist + shaftEnd + 6, 6);
+        // Tapered Butt / Forearm & Handle
+        const buttGrad = ctx.createLinearGradient(0, -6.8, 0, 6.8);
         buttGrad.addColorStop(0, cueItem.secondaryColor);
-        buttGrad.addColorStop(0.32, 'rgba(255,255,255,0.22)');
-        buttGrad.addColorStop(0.6, cueItem.secondaryColor);
+        buttGrad.addColorStop(0.26, 'rgba(255,255,255,0.28)');
+        buttGrad.addColorStop(0.55, cueItem.secondaryColor);
         buttGrad.addColorStop(1, '#020617');
 
         ctx.fillStyle = cueItem.secondaryColor;
         ctx.beginPath();
-        ctx.moveTo(tipDist + shaftEnd + 6, -4.4);
-        ctx.lineTo(tipDist + cueLength, -6.5);
-        ctx.lineTo(tipDist + cueLength, 6.5);
-        ctx.lineTo(tipDist + shaftEnd + 6, 4.4);
+        ctx.moveTo(tipDist + shaftEnd + 7, -4.4);
+        ctx.lineTo(tipDist + cueLength, -6.6);
+        ctx.lineTo(tipDist + cueLength, 6.6);
+        ctx.lineTo(tipDist + shaftEnd + 7, 4.4);
         ctx.closePath();
         ctx.fill();
         ctx.fillStyle = buttGrad;
         ctx.fill();
 
-        // Wrap Grip Section + Decorative Gold/Accent Inlay Bands
-        ctx.fillStyle = 'rgba(0,0,0,0.34)';
+        // Forearm Decorative Splice Points (between joint and wrap)
+        if (cueStyle === 'burl' || cueStyle === 'royal' || cueStyle === 'classic') {
+          ctx.fillStyle = cueItem.accentColor;
+          ctx.beginPath();
+          ctx.moveTo(tipDist + shaftEnd + 12, -3.5);
+          ctx.lineTo(tipDist + shaftEnd + 40, -1.1);
+          ctx.lineTo(tipDist + shaftEnd + 12, 1.4);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Textured Grip Wrap Section
+        ctx.fillStyle = wrapColor;
         ctx.beginPath();
-        ctx.moveTo(tipDist + shaftEnd + 42, -4.9);
-        ctx.lineTo(tipDist + shaftEnd + 165, -5.8);
-        ctx.lineTo(tipDist + shaftEnd + 165, 5.8);
-        ctx.lineTo(tipDist + shaftEnd + 42, 4.9);
+        ctx.moveTo(tipDist + shaftEnd + 44, -4.9);
+        ctx.lineTo(tipDist + shaftEnd + 170, -5.9);
+        ctx.lineTo(tipDist + shaftEnd + 170, 5.9);
+        ctx.lineTo(tipDist + shaftEnd + 44, 4.9);
         ctx.closePath();
         ctx.fill();
 
-        // Cue-specific grip ring & inlay pattern
-        if (cueItem.id === 'cue_emerald_elite' || cueItem.id === 'cue_royal_gold' || cueItem.id === 'cue_sapphire_luxe') {
+        // Craftsmanship Butt Sleeve Inlays by Style
+        if (cueStyle === 'gem' || cueStyle === 'royal') {
           ctx.fillStyle = cueItem.accentColor;
           for (let d = 0; d < 3; d++) {
-            const dx = tipDist + shaftEnd + 185 + d * 22;
+            const dx = tipDist + shaftEnd + 190 + d * 24;
             ctx.beginPath();
-            ctx.moveTo(dx, -2.5);
-            ctx.lineTo(dx + 6, 0);
-            ctx.lineTo(dx, 2.5);
-            ctx.lineTo(dx - 6, 0);
+            ctx.moveTo(dx, -3);
+            ctx.lineTo(dx + 7, 0);
+            ctx.lineTo(dx, 3);
+            ctx.lineTo(dx - 7, 0);
             ctx.closePath();
             ctx.fill();
           }
-        } else if (cueItem.id === 'cue_carbon_precision' || cueItem.id === 'cue_titanium_pro') {
-          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+        } else if (cueStyle === 'pearl') {
+          ctx.fillStyle = '#f8fafc';
+          for (let d = 0; d < 3; d++) {
+            const dx = tipDist + shaftEnd + 192 + d * 24;
+            ctx.beginPath();
+            ctx.ellipse(dx, 0, 5.5, 2.5, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (cueStyle === 'carbon' || cueStyle === 'titanium') {
+          ctx.fillStyle = 'rgba(255,255,255,0.24)';
           for (let r = 0; r < 6; r++) {
-            ctx.fillRect(tipDist + shaftEnd + 180 + r * 11, -5.4, 2.5, 10.8);
+            ctx.fillRect(tipDist + shaftEnd + 184 + r * 12, -5.5, 2.5, 11);
+          }
+        } else if (cueStyle === 'burl') {
+          ctx.fillStyle = '#fef3c7';
+          for (let d = 0; d < 4; d++) {
+            ctx.fillRect(tipDist + shaftEnd + 186 + d * 18, -3.2, 4, 6.4);
           }
         }
 
+        // Accent Butt Rings & Butt Cap
         ctx.fillStyle = cueItem.accentColor;
-        ctx.fillRect(tipDist + shaftEnd + 38, -4.9, 4, 9.8);
-        ctx.fillRect(tipDist + shaftEnd + 165, -5.8, 4, 11.6);
-        ctx.fillRect(tipDist + cueLength - 14, -6.5, 10, 13.0);
+        ctx.fillRect(tipDist + shaftEnd + 40, -4.9, 4, 9.8);
+        ctx.fillRect(tipDist + shaftEnd + 170, -5.9, 4, 11.8);
+        ctx.fillRect(tipDist + cueLength - 15, -6.6, 11, 13.2);
 
         // Rubber Butt Bumper
         ctx.fillStyle = '#09090b';
         ctx.beginPath();
-        ctx.roundRect(tipDist + cueLength - 4, -5.5, 7, 11, 2);
+        ctx.roundRect(tipDist + cueLength - 4, -5.6, 7.5, 11.2, 2);
         ctx.fill();
 
         ctx.restore();

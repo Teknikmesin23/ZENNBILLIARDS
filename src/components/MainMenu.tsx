@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { motion, MotionConfig } from 'motion/react';
 import {
   ArrowRight,
+  Award,
   Bot,
   Check,
   Coins,
@@ -21,7 +22,7 @@ import { LiquidMetalButton } from '@/components/ui/liquid-metal-button.tsx';
 import { ZennCrestLogo } from '@/components/ui/shadcn-studio-waitlist-04.tsx';
 import { getCueStats, SHOP_CATALOG } from '../game/constants.ts';
 import { formatPlayerId, stripPlayerId } from '../game/playerId.ts';
-import { getRankFromPoints } from '../game/rank.ts';
+import { getClaimableTierRewardsCount, getRankFromPoints } from '../game/rank.ts';
 import type { ShopItemDef, UserProfile, UserSettings } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { isFullscreenSupported, useFullscreenState } from '../services/fullscreen.ts';
@@ -83,6 +84,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const dailyAvailable = profile.lastDailyClaim !== today;
   const formattedPlayerId = formatPlayerId(profile.playerId);
   const currentRank = getRankFromPoints(profile.rankPoints ?? 0);
+  const claimableTierCount = getClaimableTierRewardsCount(profile);
 
   const activeCue =
     SHOP_CATALOG.find((i) => i.id === profile.equippedCue) ||
@@ -621,9 +623,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         >
           <div
             data-testid="bottom-nav-dock"
-            className="w-full ios-glass-dock rounded-2xl p-2 sm:p-2.5"
+            className="w-full ios-glass-dock rounded-2xl p-1.5 sm:p-2.5"
           >
-            <div className="grid grid-cols-4 gap-1.5 sm:gap-3">
+            <div className="grid grid-cols-5 gap-1 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => {
@@ -632,11 +634,36 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-settings-btn"
                 aria-label={t(lang, 'settings')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-none transition-colors cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Settings className="w-4 h-4 shrink-0 text-[#e2d6be]" />
-                <span className="truncate max-w-full">{t(lang, 'settings')}</span>
+                <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'settings')}</span>
               </button>
+
+              {onOpenRankTiers && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playClick();
+                    onOpenRankTiers();
+                  }}
+                  data-testid="nav-rank-btn"
+                  aria-label={t(lang, 'rankMenuLabel')}
+                  className="relative w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                >
+                  <Award className="w-4 h-4 shrink-0 text-amber-300" />
+                  <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'rankMenuLabel')}</span>
+                  {claimableTierCount > 0 && (
+                    <span
+                      data-testid="rank-reward-badge"
+                      title={t(lang, 'tierRewardAvailable')}
+                      className="absolute top-1 right-1 sm:static min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#090a0d] text-[9px] font-black flex items-center justify-center shadow"
+                    >
+                      {claimableTierCount}
+                    </span>
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"
@@ -646,10 +673,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-friends-btn"
                 aria-label={t(lang, 'friends')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-none transition-colors cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Users className="w-4 h-4 shrink-0 text-[#e2d6be]" />
-                <span className="truncate max-w-full">{t(lang, 'friends')}</span>
+                <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'friends')}</span>
               </button>
 
               <button
@@ -660,10 +687,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-leaderboard-btn"
                 aria-label={t(lang, 'leaderboard')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-red-400/25 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-none transition-colors cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-red-400/25 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Trophy className="w-4 h-4 shrink-0 text-amber-400" />
-                <span className="truncate max-w-full">{t(lang, 'leaderboard')}</span>
+                <span className="sm:hidden truncate max-w-full whitespace-nowrap">
+                  {lang === 'id' ? 'Skor' : 'Top'}
+                </span>
+                <span className="hidden sm:inline truncate max-w-full whitespace-nowrap">
+                  {t(lang, 'leaderboard')}
+                </span>
               </button>
 
               <button
@@ -674,10 +706,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-shop-btn"
                 aria-label={t(lang, 'shop')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl neu-btn-gold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-black leading-none cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl neu-btn-gold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-black leading-normal cursor-pointer"
               >
                 <ShoppingBag className="w-4 h-4 shrink-0 text-zinc-950" />
-                <span className="truncate max-w-full">{t(lang, 'shop')}</span>
+                <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'shop')}</span>
               </button>
             </div>
           </div>

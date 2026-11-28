@@ -15,10 +15,11 @@ import {
   Plus,
   RotateCcw,
   Send,
+  Smile,
   Star,
   Volume2,
   VolumeX,
-  WifiOff,
+  X,
 } from 'lucide-react';
 import {
   BALL_COLORS,
@@ -26,7 +27,7 @@ import {
   getCueStats,
   getVenueMeta,
   PHYSICS_PARAMS,
-  QUICK_CHAT_MESSAGES,
+  QUICK_CHAT_PAIRS,
   SHOP_CATALOG,
   TURN_DURATION_MS,
 } from '../game/constants.ts';
@@ -63,11 +64,12 @@ import type {
   UserSettings,
 } from '../game/types.ts';
 import { applyXpProgress, calculateEloDelta, computeMatchRewards } from '../game/elo.ts';
-import { applyCompletedMatchToStats } from '../game/rank.ts';
+import { applyCompletedMatchToStats, getRankFromPoints } from '../game/rank.ts';
 import { audioEngine, triggerHaptic } from '../services/audio.ts';
 import {
   isSupabaseSessionActive,
   settleNonRankedMatchViaSupabase,
+  settleOnlineMatchViaSupabase,
 } from '../services/supabase.ts';
 import {
   buildShotAction,
@@ -81,14 +83,15 @@ import {
 } from '../services/supabaseRooms.ts';
 import { isFullscreenSupported, useFullscreenState } from '../services/fullscreen.ts';
 import { t } from '../services/i18n.ts';
-import { wsClient } from '../services/wsClient.ts';
 import { BilliardCanvas } from './BilliardCanvas.tsx';
 import { MatchmakingSpinStage } from './MatchmakingSpinStage.tsx';
 import { MatchResultModal, type MatchResultSummary } from './MatchResultModal.tsx';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { PowerBar } from './PowerBar.tsx';
 import type { PracticeLaunchConfig } from './PracticeSetupModal.tsx';
+import { RankShieldIcon } from './RankBadge.tsx';
 import { SpinControl } from './SpinControl.tsx';
+import { VenueBackdropDecor } from './VenueBackdropDecor.tsx';
 
 export type { OnlineParticipantMeta };
 
@@ -259,19 +262,21 @@ export const GameView: React.FC<GameViewProps> = ({
   // VS Intro banner (shown on online match table entry; QuickMatch already runs the full roulette spin in its modal)
   const [showVsBanner, setShowVsBanner] = useState<boolean>(Boolean(onlineMatch));
 
-  // Online disconnect/reconnect UI & live ping
-  const [opponentDisconnectSec, setOpponentDisconnectSec] = useState<number | null>(null);
-  const [localWsStatus, setLocalWsStatus] = useState<'connected' | 'connecting' | 'disconnected'>('connected');
-  const [wsLatencyMs, setWsLatencyMs] = useState<number | null>(() => wsClient.getLatencyMs());
-
   // Chat & Emote state
   const [chatOpen, setChatOpen] = useState(false);
+  const [chatTab, setChatTab] = useState<'emoji' | 'chat'>('emoji');
   const [chatMuted, setChatMuted] = useState(false);
   const chatMutedRef = useRef(chatMuted);
   chatMutedRef.current = chatMuted;
   const [chatInput, setChatInput] = useState('');
   const [chatHistory, setChatHistory] = useState<ChatBubble[]>([]);
+  const [selfBubble, setSelfBubble] = useState<ChatBubble | null>(null);
   const [opponentBubble, setOpponentBubble] = useState<ChatBubble | null>(null);
+  const selfBubbleTimerRef = useRef<number | null>(null);
+  const oppBubbleTimerRef = useRef<number | null>(null);
+  const botReactTimerRef = useRef<number | null>(null);
+  const botReactAtRef = useRef<number>(0);
+  const prevTurnRef = useRef<PlayerSlot | null>(null);
 
   const localTelemetryRef = useRef<ShotTelemetry>({
     firstContactBallId: null,
@@ -307,14 +312,6 @@ export const GameView: React.FC<GameViewProps> = ({
       } else {
         serverClockOffsetRef.current = 0;
       }
-      if (!onlineMatch.realtimeSync && onlineMatch.reconnectToken) {
-        wsClient.setActiveReconnectInfo({
-          matchId: onlineMatch.matchId,
-          reconnectToken: onlineMatch.reconnectToken,
-        });
-      } else {
-        wsClient.setActiveReconnectInfo(null);
-      }
       ballsRef.current = onlineMatch.balls.map((b) => ({ ...b }));
       setRules({ ...onlineMatch.rules });
       setSimulating(onlineMatch.simulating);
@@ -344,24 +341,6 @@ export const GameView: React.FC<GameViewProps> = ({
     setSecondsLeft(30);
     return undefined;
   }, [onlineMatch, practiceConfig, subMode]);
-
-  useEffect(() => {
-    const unsubStatus = wsClient.onStatusChange(setLocalWsStatus);
-    const unsubLatency = wsClient.onLatencyChange(setWsLatencyMs);
-    return () => {
-      unsubStatus();
-      unsubLatency();
-    };
-  }, []);
-
-  // Countdown tick for opponent disconnect
-  useEffect(() => {
-    if (opponentDisconnectSec === null || opponentDisconnectSec <= 0) return;
-    const tmr = window.setInterval(() => {
-      setOpponentDisconnectSec((s) => (s !== null && s > 0 ? s - 1 : s));
-    }, 1000);
-    return () => window.clearInterval(tmr);
-  }, [opponentDisconnectSec]);
 
   const lastPocketedKeyRef = useRef<string>('');
   const syncPocketedSnapshot = useCallback(() => {
@@ -393,292 +372,6 @@ export const GameView: React.FC<GameViewProps> = ({
     setSecondsLeft(30);
     syncPocketedSnapshot();
   }, [activeVariant, localFormat, subMode, syncPocketedSnapshot, updateAimAngleLocal]);
-
-  // Listen to WebSocket authoritative events during same-server online match
-  useEffect(() => {
-    if (!onlineMatch || onlineMatch.realtimeSync) return;
-    const unsub = wsClient.subscribe((msg) => {
-      const mId = msg.matchId as string | undefined;
-      if (mId && mId !== activeMatchIdRef.current) return;
-
-      switch (msg.type) {
-        case 'match:state': {
-          const m = msg.match as OnlineMatchInit;
-          if (!m) return;
-          if (typeof m.serverNow === 'number') {
-            serverClockOffsetRef.current = m.serverNow - Date.now();
-          }
-          ballsRef.current = m.balls.map((b) => ({ ...b }));
-          setRules({ ...m.rules });
-          setSimulating(m.simulating);
-          setTurnDeadlineAt(m.turnDeadlineAt ?? m.rules.turnDeadlineAt ?? Date.now() + TURN_DURATION_MS);
-          syncPocketedSnapshot();
-          break;
-        }
-        case 'match:aim_update': {
-          if (typeof msg.angle === 'number') updateAimAngleLocal(msg.angle);
-          if (typeof msg.spinX === 'number') setSpinX(msg.spinX);
-          if (typeof msg.spinY === 'number') setSpinY(msg.spinY);
-          if (typeof msg.power === 'number') setPower(msg.power);
-          if (msg.isBotAim || typeof msg.aiReasonEn === 'string') {
-            setAiPreview({
-              showGuide: true,
-              targetBallId: typeof msg.targetBallId === 'number' ? msg.targetBallId : null,
-              reasonEn: String(msg.aiReasonEn || ''),
-              reasonId: String(msg.aiReasonId || msg.aiReasonEn || ''),
-            });
-          }
-          break;
-        }
-        case 'match:cue_placed': {
-          const cue = ballsRef.current.find((b) => b.id === 0);
-          if (cue && typeof msg.x === 'number' && typeof msg.y === 'number') {
-            cue.x = msg.x;
-            cue.y = msg.y;
-            cue.pocketed = false;
-            cue.pocketAnimProgress = 0;
-          }
-          break;
-        }
-        case 'match:shot_accepted': {
-          const shot = msg.shot as ShotInput;
-          const cue = ballsRef.current.find((b) => b.id === 0);
-          if (cue) {
-            pendingEventsRef.current.push({ type: 'cue', intensity: shot.power, x: cue.x, y: cue.y });
-          }
-          strikeFlashRef.current = 1;
-          audioEngine.playCueHit(shot.power);
-          triggerHaptic(settingsRef.current.vibrationEnabled, Math.round(10 + shot.power * 25));
-          const curRules = rulesRef.current;
-          applyCueShot(
-            ballsRef.current,
-            shot,
-            curRules.headstringOnly,
-            getCueStats(
-              shot.cueId ||
-                (curRules.currentTurn === 'A'
-                  ? onlineMatch.playerA.equippedCue
-                  : onlineMatch.playerB.equippedCue),
-            ),
-          );
-          localTelemetryRef.current = {
-            firstContactBallId: null,
-            pocketedBallIds: [],
-            railContactAfterFirstHit: false,
-            cushionHitCount: 0,
-          };
-          setAiPreview((prev) => (prev ? { ...prev, showGuide: false } : null));
-          setPower(0);
-          setSimulating(true);
-          break;
-        }
-        case 'match:snapshot': {
-          const serverBalls = msg.balls as BallState[];
-          if (Array.isArray(serverBalls)) {
-            for (const sb of serverBalls) {
-              const lb = ballsRef.current.find((b) => b.id === sb.id);
-              if (!lb) continue;
-              // Smooth reconciliation toward server authoritative coordinates
-              const dist = Math.hypot(sb.x - lb.x, sb.y - lb.y);
-              if (dist > 30 || sb.pocketed !== lb.pocketed) {
-                lb.x = sb.x;
-                lb.y = sb.y;
-              } else {
-                lb.x += (sb.x - lb.x) * 0.55;
-                lb.y += (sb.y - lb.y) * 0.55;
-              }
-              lb.vx = sb.vx;
-              lb.vy = sb.vy;
-              lb.pocketed = sb.pocketed;
-              lb.pocketAnimProgress = sb.pocketAnimProgress;
-              lb.pocketedInPocketId = sb.pocketedInPocketId;
-            }
-            syncPocketedSnapshot();
-          }
-          break;
-        }
-        case 'match:turn_resolved': {
-          const serverBalls = msg.balls as BallState[];
-          const nextRules = msg.rules as MatchRulesState;
-          if (typeof msg.serverNow === 'number') {
-            serverClockOffsetRef.current = msg.serverNow - Date.now();
-          }
-          if (Array.isArray(serverBalls)) {
-            ballsRef.current = serverBalls.map((b) => ({ ...b }));
-          }
-          turnTimeoutDispatchedRef.current = null;
-          setRules(nextRules);
-          setSimulating(false);
-          setSpinX(0);
-          setSpinY(0);
-          setAiPreview(null);
-          setTurnDeadlineAt(
-            (typeof msg.turnDeadlineAt === 'number' ? msg.turnDeadlineAt : nextRules.turnDeadlineAt) ??
-              Date.now() + TURN_DURATION_MS,
-          );
-          syncPocketedSnapshot();
-          break;
-        }
-        case 'match:turn_timeout': {
-          const nextRules = msg.rules as MatchRulesState;
-          if (typeof msg.serverNow === 'number') {
-            serverClockOffsetRef.current = msg.serverNow - Date.now();
-          }
-          turnTimeoutDispatchedRef.current = null;
-          setRules(nextRules);
-          setSimulating(false);
-          setPower(0);
-          setSpinX(0);
-          setSpinY(0);
-          setAiPreview(null);
-          setTurnDeadlineAt(
-            (typeof msg.turnDeadlineAt === 'number' ? msg.turnDeadlineAt : nextRules.turnDeadlineAt) ??
-              Date.now() + TURN_DURATION_MS,
-          );
-          audioEngine.playNotification();
-          setTimeoutFlash(t(settingsRef.current.language, 'timeExpired'));
-          window.setTimeout(() => setTimeoutFlash(null), 2200);
-          break;
-        }
-        case 'match:ended': {
-          const serverBalls = msg.balls as BallState[];
-          const nextRules = (msg.rules as MatchRulesState | undefined) || rulesRef.current;
-          const winnerSlot = (msg.winnerSlot as PlayerSlot) || nextRules.winner || 'A';
-          const winReason = String(msg.winReason || nextRules.winReason || 'Match Complete');
-          const duration = Number(msg.duration || 1);
-          const rewards = msg.rewards as
-            | {
-                A?: { xpEarned?: number; coinsEarned?: number; ratingDelta?: number; rankDelta?: number; profile?: UserProfile };
-                B?: { xpEarned?: number; coinsEarned?: number; ratingDelta?: number; rankDelta?: number; profile?: UserProfile };
-                A2?: { xpEarned?: number; coinsEarned?: number; ratingDelta?: number; rankDelta?: number; profile?: UserProfile };
-                B2?: { xpEarned?: number; coinsEarned?: number; ratingDelta?: number; rankDelta?: number; profile?: UserProfile };
-              }
-            | undefined;
-          if (Array.isArray(serverBalls)) {
-            ballsRef.current = serverBalls.map((b) => ({ ...b }));
-          }
-          const finalRules: MatchRulesState = {
-            ...nextRules,
-            phase: 'gameover',
-            winner: winnerSlot,
-            winReason,
-          };
-          setRules(finalRules);
-          setSimulating(false);
-          setTurnDeadlineAt(null);
-          setAiPreview(null);
-          syncPocketedSnapshot();
-          wsClient.setActiveReconnectInfo(null);
-
-          const seatRewards = [rewards?.A, rewards?.B, rewards?.A2, rewards?.B2].filter(Boolean);
-          const matchingSeatRew = seatRewards.find((r) => r?.profile?.uid === profileRef.current.uid);
-          const myRew = matchingSeatRew || (yourSlot === 'A' ? rewards?.A : rewards?.B);
-          if (myRew?.profile && myRew.profile.uid === profileRef.current.uid) {
-            onProfileUpdateRef.current(myRew.profile);
-          }
-
-          if (winnerSlot === yourSlot) audioEngine.playVictory();
-          else audioEngine.playDefeat();
-
-          setResultSummary({
-            isPractice: false,
-            isRanked: onlineMatch.gameMode === 'online_ranked',
-            rankDelta: typeof myRew?.rankDelta === 'number' ? myRew.rankDelta : 0,
-            newRankPoints:
-              myRew?.profile?.uid === profileRef.current.uid
-                ? myRew.profile.rankPoints ?? 0
-                : profileRef.current.rankPoints ?? 0,
-            matchFormat: localFormat,
-            winnerSlot,
-            yourSlot,
-            winReason,
-            durationSec: duration,
-            playerA: {
-              uid: onlineMatch.playerA.uid,
-              username: onlineMatch.playerA.username,
-              avatar: onlineMatch.playerA.avatar,
-              customAvatarUrl: onlineMatch.playerA.customAvatarUrl,
-              frame: onlineMatch.playerA.frame,
-              shots: finalRules.shotCountA ?? 0,
-              potted: finalRules.pottedCountA ?? 0,
-            },
-            playerB: {
-              uid: onlineMatch.playerB.uid,
-              username: onlineMatch.playerB.username,
-              avatar: onlineMatch.playerB.avatar,
-              customAvatarUrl: onlineMatch.playerB.customAvatarUrl,
-              frame: onlineMatch.playerB.frame,
-              shots: finalRules.shotCountB ?? 0,
-              potted: finalRules.pottedCountB ?? 0,
-            },
-            ...(onlineMatch.playerA2 ? { playerA2: onlineMatch.playerA2 } : {}),
-            ...(onlineMatch.playerB2 ? { playerB2: onlineMatch.playerB2 } : {}),
-            xpEarned: myRew?.xpEarned ?? 0,
-            coinsEarned: myRew?.coinsEarned ?? 0,
-            ratingDelta: myRew?.ratingDelta ?? 0,
-            rematchRequestedByOpponent: false,
-            rematchRequestedByYou: false,
-          });
-          break;
-        }
-        case 'match:opponent_disconnected': {
-          setOpponentDisconnectSec(Number(msg.countdownSec || 45));
-          break;
-        }
-        case 'match:opponent_reconnected': {
-          setOpponentDisconnectSec(null);
-          break;
-        }
-        case 'match:chat_message': {
-          const senderUid = String(msg.senderUid || '');
-          const bubble: ChatBubble = {
-            senderUid,
-            senderName: String(msg.senderName || 'Player'),
-            text: String(msg.text || ''),
-            emote: String(msg.emote || ''),
-            timestamp: Number(msg.timestamp || Date.now()),
-          };
-          const myUid = profileRef.current.uid;
-          if (chatMutedRef.current && senderUid !== myUid) break;
-          setChatHistory((prev) => [...prev.slice(-24), bubble]);
-          if (senderUid !== myUid) {
-            audioEngine.playNotification();
-            setOpponentBubble(bubble);
-            window.setTimeout(() => {
-              setOpponentBubble((cur) => (cur?.timestamp === bubble.timestamp ? null : cur));
-            }, 3800);
-          }
-          break;
-        }
-        case 'match:rematch_requested': {
-          setResultSummary((prev) =>
-            prev ? { ...prev, rematchRequestedByOpponent: true, rematchStatus: 'incoming' } : prev,
-          );
-          break;
-        }
-        case 'match:rematch_declined': {
-          setResultSummary((prev) =>
-            prev ? { ...prev, rematchRequestedByYou: false, rematchStatus: 'declined' } : prev,
-          );
-          break;
-        }
-        case 'match:rematch_expired': {
-          setResultSummary((prev) =>
-            prev ? { ...prev, rematchRequestedByYou: false, rematchStatus: 'expired' } : prev,
-          );
-          break;
-        }
-        case 'match:started': {
-          const nextMatch = msg.match as OnlineMatchInit | undefined;
-          if (nextMatch) {
-            onOnlineMatchUpdateRef.current?.(nextMatch);
-          }
-          break;
-        }
-      }
-    });
-    return unsub;
-  }, [onlineMatch, yourSlot, localFormat, syncPocketedSnapshot, updateAimAngleLocal]);
 
   // Listen to Supabase Realtime match updates during cross-device bridged matches
   useEffect(() => {
@@ -795,15 +488,15 @@ export const GameView: React.FC<GameViewProps> = ({
             timestamp: Number(action.timestamp || Date.now()),
           };
           const myUid = profileRef.current.uid;
-          if (!chatMutedRef.current || senderUid === myUid) {
+          if (senderUid !== myUid && !chatMutedRef.current) {
             setChatHistory((prev) => [...prev.slice(-24), bubble]);
-            if (senderUid !== myUid) {
-              audioEngine.playNotification();
-              setOpponentBubble(bubble);
-              window.setTimeout(() => {
-                setOpponentBubble((cur) => (cur?.timestamp === bubble.timestamp ? null : cur));
-              }, 3800);
-            }
+            if (bubble.emote && !bubble.text) audioEngine.playReactionPop();
+            else audioEngine.playChatChime();
+            setOpponentBubble(bubble);
+            if (oppBubbleTimerRef.current) window.clearTimeout(oppBubbleTimerRef.current);
+            oppBubbleTimerRef.current = window.setTimeout(() => {
+              setOpponentBubble((cur) => (cur?.timestamp === bubble.timestamp ? null : cur));
+            }, 3600);
           }
         }
       }
@@ -853,22 +546,62 @@ export const GameView: React.FC<GameViewProps> = ({
         onProfileUpdateRef.current(optimisticProfile);
 
         if (isSupabaseSessionActive()) {
-          void settleNonRankedMatchViaSupabase({
-            matchId: onlineMatch.matchId,
-            won,
-            shots: myShots,
-            duration: dur,
-            opponentName: oppMeta.username,
-            opponentAvatar: oppMeta.avatar,
-            opponentRating: oppRating,
-            isBot: Boolean(oppMeta.isBot),
-          })
-            .then((settled) => {
-              if (settled.ok && settled.profile) {
-                onProfileUpdateRef.current(settled.profile);
-              }
+          if (onlineMatch.gameMode === 'online_ranked' || onlineMatch.gameMode === 'quick_match') {
+            void settleOnlineMatchViaSupabase({
+              matchId: onlineMatch.matchId,
+              winnerSlot,
+              winReason,
+              shots: myShots,
+              duration: dur,
+              isBot: Boolean(oppMeta.isBot),
             })
-            .catch(() => {});
+              .then((settled) => {
+                if (!settled.ok) return;
+                const latest = profileRef.current;
+                const nextRankPts =
+                  typeof settled.rankPoints === 'number' ? settled.rankPoints : latest.rankPoints ?? 0;
+                const nextCoins =
+                  typeof settled.coins === 'number' ? settled.coins : latest.coins;
+                onProfileUpdateRef.current({
+                  ...latest,
+                  coins: nextCoins,
+                  rankPoints: nextRankPts,
+                  highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
+                });
+                setResultSummary((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        isRanked: onlineMatch.gameMode === 'online_ranked',
+                        rankDelta: settled.rankPointsDelta ?? 0,
+                        newRankPoints: nextRankPts,
+                        coinsEarned:
+                          typeof settled.coinsDelta === 'number' && settled.coinsDelta > 0
+                            ? settled.coinsDelta
+                            : prev.coinsEarned,
+                      }
+                    : prev,
+                );
+              })
+              .catch(() => {});
+          } else {
+            void settleNonRankedMatchViaSupabase({
+              matchId: onlineMatch.matchId,
+              won,
+              shots: myShots,
+              duration: dur,
+              opponentName: oppMeta.username,
+              opponentAvatar: oppMeta.avatar,
+              opponentRating: oppRating,
+              isBot: Boolean(oppMeta.isBot),
+            })
+              .then((settled) => {
+                if (settled.ok && settled.profile) {
+                  onProfileUpdateRef.current(settled.profile);
+                }
+              })
+              .catch(() => {});
+          }
         }
 
         if (won) audioEngine.playVictory();
@@ -876,6 +609,9 @@ export const GameView: React.FC<GameViewProps> = ({
 
         setResultSummary({
           isPractice: false,
+          isRanked: onlineMatch.gameMode === 'online_ranked',
+          rankDelta: 0,
+          newRankPoints: curProfile.rankPoints ?? 0,
           matchFormat: localFormat,
           winnerSlot,
           yourSlot,
@@ -980,6 +716,7 @@ export const GameView: React.FC<GameViewProps> = ({
         frame: profile.frame,
         level: profile.level,
         rating: profile.rating,
+        rankPoints: profile.rankPoints ?? 0,
         equippedCue: profile.equippedCue,
         equippedTable: profile.equippedTable,
         equippedVenue: profile.equippedVenue || 'venue_billiard_cafe',
@@ -995,9 +732,9 @@ export const GameView: React.FC<GameViewProps> = ({
           uid: 'practice_p2',
           username:
             subMode === 'vs_ai'
-              ? `Pro AI (${aiDifficulty === 'pro' ? 'GM' : aiDifficulty === 'semipro' ? 'Semi' : 'Club'})`
+              ? `${aiDifficulty === 'pro' ? 'Master' : aiDifficulty === 'semipro' ? 'Semi Pro' : 'Club'} Bot`
               : subMode === 'local_2v2_ai'
-                ? 'Zenn AI I'
+                ? 'Zenn Bot I'
                 : subMode === 'local_2p' || subMode === 'local_2v2_pass'
                   ? 'Player 2'
                   : 'Practice Table',
@@ -1005,6 +742,14 @@ export const GameView: React.FC<GameViewProps> = ({
           frame: subMode === 'vs_ai' || subMode === 'local_2v2_ai' ? 'frame_royal_gold' : 'frame_bronze',
           level: aiDifficulty === 'pro' ? 40 : 12,
           rating: aiDifficulty === 'pro' ? 2150 : aiDifficulty === 'semipro' ? 1550 : 1100,
+          rankPoints:
+            subMode === 'vs_ai' || subMode === 'local_2v2_ai'
+              ? aiDifficulty === 'pro'
+                ? 2400
+                : aiDifficulty === 'semipro'
+                  ? 600
+                  : 100
+              : undefined,
           equippedCue:
             subMode === 'vs_ai' || subMode === 'local_2v2_ai'
               ? aiDifficulty === 'pro'
@@ -1023,7 +768,7 @@ export const GameView: React.FC<GameViewProps> = ({
     ? onlineMatch
       ? onlineMatch.playerA2 || {
           uid: 'ai_partner',
-          username: 'Ally AI (Pro)',
+          username: 'Club Ally Bot',
           avatar: 'avatar_royale',
           frame: 'frame_royal_gold',
           level: 28,
@@ -1036,7 +781,7 @@ export const GameView: React.FC<GameViewProps> = ({
         }
       : {
           uid: subMode === 'local_2v2_ai' ? 'ai_partner' : 'local_p3',
-          username: subMode === 'local_2v2_ai' ? 'Ally AI (Pro)' : 'Player 3',
+          username: subMode === 'local_2v2_ai' ? 'Club Ally Bot' : 'Player 3',
           avatar: 'avatar_royale',
           frame: subMode === 'local_2v2_ai' ? 'frame_royal_gold' : 'frame_bronze',
           level: subMode === 'local_2v2_ai' ? 28 : profile.level,
@@ -1097,6 +842,10 @@ export const GameView: React.FC<GameViewProps> = ({
       is2v2 &&
       activeShooterMeta?.isBot,
   );
+  const isOnlineBotMatch = Boolean(
+    isOnline && onlineMatch && !onlineMatch.realtimeSync && onlineMatch.playerB?.isBot,
+  );
+  const isOnlineBotTurn = isOnlineBotMatch && rules.currentTurn === 'B';
 
   const seatsInfoRef = useRef({
     pAInfo,
@@ -1152,8 +901,8 @@ export const GameView: React.FC<GameViewProps> = ({
       if (!areBallsMoving(ballsRef.current)) {
         const curRules = rulesRef.current;
         const sm = seatsInfoRef.current;
-        if (!isOnline) {
-          // Practice / Solo / 2P / 2v2 / VS Pro AI rules resolution
+        if (!isOnline || isOnlineBotMatch) {
+          // Practice / Solo / 2P / 2v2 / VS Bot / Online Bot rules resolution
           setSimulating(false);
           const nextRules = evaluateShotOutcome(curRules, localTelemetryRef.current, ballsRef.current);
 
@@ -1189,23 +938,29 @@ export const GameView: React.FC<GameViewProps> = ({
           syncPocketedSnapshot();
 
           if (nextRules.phase === 'gameover' && nextRules.winner) {
-            if (nextRules.winner === 'A') audioEngine.playVictory();
+            if (nextRules.winner === yourSlot) audioEngine.playVictory();
             else audioEngine.playDefeat();
-            const dur = Math.max(1, Math.round((Date.now() - practiceStartMsRef.current) / 1000));
-            const wonQuick = nextRules.winner === 'A';
-            const fallbackRew = isQuickMatchAi
-              ? computeMatchRewards(wonQuick, quickMatchFee, nextRules.shotCountA)
+            const startRef = isOnline ? realtimeMatchStartMsRef.current : practiceStartMsRef.current;
+            const dur = Math.max(1, Math.round((Date.now() - startRef) / 1000));
+            const wonMatch = nextRules.winner === yourSlot;
+            const isPaidMode = Boolean(isOnline || isQuickMatchAi);
+            const fee = isOnline ? onlineMatch?.entryFee || 0 : quickMatchFee;
+            const fallbackRew = isPaidMode
+              ? computeMatchRewards(wonMatch, fee, nextRules.shotCountA)
               : { coinsEarned: 0, xpEarned: 0 };
-            const fallbackDelta = isQuickMatchAi
-              ? calculateEloDelta(profileRef.current.rating, sm.pBInfo.rating, wonQuick)
+            const fallbackDelta = isPaidMode
+              ? calculateEloDelta(profileRef.current.rating, sm.pBInfo.rating, wonMatch)
               : 0;
 
             setResultSummary({
-              isPractice: !isQuickMatchAi,
-              isLocalPassPlay: subMode === 'local_2p' || subMode === 'local_2v2_pass',
+              isPractice: !isPaidMode,
+              isLocalPassPlay: !isOnline && (subMode === 'local_2p' || subMode === 'local_2v2_pass'),
+              isRanked: onlineMatch?.gameMode === 'online_ranked',
+              rankDelta: 0,
+              newRankPoints: profileRef.current.rankPoints ?? 0,
               matchFormat: localFormat,
               winnerSlot: nextRules.winner,
-              yourSlot: 'A',
+              yourSlot,
               winReason: nextRules.winReason || `${activeVariant === '9ball' ? '9 Ball' : '8 Ball'} completed!`,
               durationSec: dur,
               playerA: {
@@ -1235,11 +990,96 @@ export const GameView: React.FC<GameViewProps> = ({
               rematchRequestedByYou: false,
             });
 
-            if (isQuickMatchAi && !quickMatchSettledRef.current && onSettleQuickMatchRef.current) {
+            if (isOnlineBotMatch && onlineMatch && !realtimeSettledRef.current) {
+              realtimeSettledRef.current = true;
+              if (isSupabaseSessionActive()) {
+                void settleOnlineMatchViaSupabase({
+                  matchId: onlineMatch.matchId,
+                  winnerSlot: nextRules.winner,
+                  winReason: nextRules.winReason || 'Match Complete',
+                  shots: nextRules.shotCountA,
+                  duration: dur,
+                  isBot: true,
+                })
+                  .then((settled) => {
+                    if (settled.ok) {
+                      const latest = profileRef.current;
+                      const prog = applyXpProgress(latest.level, latest.xp, fallbackRew.xpEarned);
+                      const nextRankPts =
+                        typeof settled.rankPoints === 'number'
+                          ? settled.rankPoints
+                          : latest.rankPoints ?? 0;
+                      const nextCoins =
+                        typeof settled.coins === 'number' ? settled.coins : latest.coins;
+                      onProfileUpdateRef.current({
+                        ...latest,
+                        level: prog.level,
+                        xp: prog.xp,
+                        coins: nextCoins,
+                        rankPoints: nextRankPts,
+                        highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
+                        wins: latest.wins + (wonMatch ? 1 : 0),
+                        losses: latest.losses + (wonMatch ? 0 : 1),
+                        matches: latest.matches + 1,
+                        stats: applyCompletedMatchToStats(latest.stats, {
+                          variant: activeVariant,
+                          isRanked: onlineMatch.gameMode === 'online_ranked',
+                          isBotOpponent: true,
+                          won: wonMatch,
+                        }),
+                      });
+                      setResultSummary((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              rankDelta: settled.rankPointsDelta ?? 0,
+                              newRankPoints: nextRankPts,
+                              coinsEarned:
+                                typeof settled.coinsDelta === 'number' && settled.coinsDelta > 0
+                                  ? settled.coinsDelta
+                                  : prev.coinsEarned,
+                            }
+                          : prev,
+                      );
+                    } else if (onlineMatch.gameMode === 'quick_match' && onSettleQuickMatchRef.current) {
+                      void onSettleQuickMatchRef.current({
+                        won: wonMatch,
+                        entryFee: onlineMatch.entryFee,
+                        opponent: sm.pBInfo,
+                        shots: nextRules.shotCountA,
+                        durationSec: dur,
+                      });
+                    }
+                  })
+                  .catch(() => {});
+              } else if (onlineMatch.gameMode === 'quick_match' && onSettleQuickMatchRef.current) {
+                void onSettleQuickMatchRef
+                  .current({
+                    won: wonMatch,
+                    entryFee: onlineMatch.entryFee,
+                    opponent: sm.pBInfo,
+                    shots: nextRules.shotCountA,
+                    durationSec: dur,
+                  })
+                  .then((settled) => {
+                    setResultSummary((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            xpEarned: settled.xpEarned,
+                            coinsEarned: settled.coinsEarned,
+                            ratingDelta: settled.ratingDelta,
+                          }
+                        : prev,
+                    );
+                  })
+                  .catch(() => {});
+              }
+            } else if (isQuickMatchAi && !quickMatchSettledRef.current && onSettleQuickMatchRef.current) {
               quickMatchSettledRef.current = true;
               void onSettleQuickMatchRef
                 .current({
-                  won: wonQuick,
+                  won: wonMatch,
                   entryFee: quickMatchFee,
                   opponent: sm.pBInfo,
                   shots: nextRules.shotCountA,
@@ -1343,6 +1183,7 @@ export const GameView: React.FC<GameViewProps> = ({
   }, [
     simulating,
     isOnline,
+    isOnlineBotMatch,
     isQuickMatchAi,
     quickMatchFee,
     onlineMatch,
@@ -1463,7 +1304,7 @@ export const GameView: React.FC<GameViewProps> = ({
       if (curRules.phase === 'gameover') return;
       if (turnTimeoutDispatchedRef.current === curRules.turnNumber) return;
 
-      if (!isOnline) {
+      if (!isOnline || isOnlineBotMatch) {
         turnTimeoutDispatchedRef.current = curRules.turnNumber;
         const nextRules = evaluateTurnTimeout(curRules);
         const nextDeadline = Date.now() + TURN_DURATION_MS;
@@ -1537,22 +1378,37 @@ export const GameView: React.FC<GameViewProps> = ({
     resultSummary,
     turnDeadlineAt,
     isOnline,
+    isOnlineBotMatch,
     onlineMatch,
     is2v2,
     yourSeatIndex,
     yourSlot,
   ]);
 
-  // Pro Computer AI Turn Loop (Comfortable natural pace + visible aim preview + educational strategy reason)
+  // Calibrated Bot Turn Loop (Comfortable natural pace + visible aim preview)
   useEffect(() => {
-    if ((!isLocalBotTurn && !isRealtimeHostBotTurn) || simulating || showVsBanner || rules.phase === 'gameover') {
+    if (
+      (!isLocalBotTurn && !isRealtimeHostBotTurn && !isOnlineBotTurn) ||
+      simulating ||
+      showVsBanner ||
+      rules.phase === 'gameover'
+    ) {
       return undefined;
     }
 
     let cancelled = false;
     let rafId = 0;
     let shootHoldTimer = 0;
-    const effectiveAiDifficulty = subMode === 'local_2v2_ai' || isOnline ? 'pro' : aiDifficulty;
+    const effectiveAiDifficulty =
+      isOnline && onlineMatch?.playerB?.rating
+        ? onlineMatch.playerB.rating >= 1850
+          ? 'pro'
+          : onlineMatch.playerB.rating >= 1400
+            ? 'semipro'
+            : 'club'
+        : subMode === 'local_2v2_ai' || isOnline
+          ? 'pro'
+          : aiDifficulty;
     const aiCueId =
       activeCueId ||
       (effectiveAiDifficulty === 'pro'
@@ -1681,6 +1537,7 @@ export const GameView: React.FC<GameViewProps> = ({
   }, [
     isLocalBotTurn,
     isRealtimeHostBotTurn,
+    isOnlineBotTurn,
     rules.turnNumber,
     rules.currentTurn,
     activeSeatIndex,
@@ -1697,7 +1554,7 @@ export const GameView: React.FC<GameViewProps> = ({
     updateAimAngleLocal,
   ]);
 
-  const isBotTurn = isLocalBotTurn || isRealtimeHostBotTurn;
+  const isBotTurn = isLocalBotTurn || isRealtimeHostBotTurn || isOnlineBotTurn;
   const canShoot =
     !simulating &&
     !showVsBanner &&
@@ -1708,70 +1565,48 @@ export const GameView: React.FC<GameViewProps> = ({
   const handleAimChange = useCallback(
     (nextAngle: number) => {
       updateAimAngleLocal(nextAngle);
-      if (isOnline && onlineMatch && canShoot) {
-        if (onlineMatch.realtimeSync) {
-          const now = Date.now();
-          if (now - realtimeLastAimAtRef.current < 120) return;
-          realtimeLastAimAtRef.current = now;
-          void pushSupabaseAimState(onlineMatch.matchId, {
-            actorSlot: yourSlot,
-            angle: nextAngle,
-            spinX,
-            spinY,
-            power,
-            timestamp: now,
-          }).catch(() => {});
-          return;
-        }
-
-        wsClient.send({
-          type: 'match:aim',
-          matchId: onlineMatch.matchId,
+      if (isOnline && onlineMatch?.realtimeSync && canShoot) {
+        const now = Date.now();
+        if (now - realtimeLastAimAtRef.current < 120) return;
+        realtimeLastAimAtRef.current = now;
+        void pushSupabaseAimState(onlineMatch.matchId, {
+          actorSlot: yourSlot,
           angle: nextAngle,
           spinX,
           spinY,
           power,
-        });
+          timestamp: now,
+        }).catch(() => {});
       }
     },
     [isOnline, onlineMatch, canShoot, yourSlot, spinX, spinY, power, updateAimAngleLocal],
   );
 
   const handlePlaceCueBall = (x: number, y: number) => {
-    if (isOnline && onlineMatch && canShoot && rules.ballInHand) {
-      if (onlineMatch.realtimeSync) {
-        const cue = ballsRef.current.find((b) => b.id === 0);
-        if (cue) {
-          cue.x = x;
-          cue.y = y;
-          cue.pocketed = false;
-          cue.pocketAnimProgress = 0;
-        }
-        const nextSeq = realtimeSeqRef.current + 1;
-        realtimeSeqRef.current = nextSeq;
-        localPublishedSeqsRef.current.add(nextSeq);
-        enqueueRealtimeWrite(() =>
-          pushSupabaseMatchAction(onlineMatch.matchId, {
-            seq: nextSeq,
-            lastAction: {
-              type: 'place_cue_ball',
-              actorSlot: yourSlot,
-              seq: nextSeq,
-              x,
-              y,
-              timestamp: Date.now(),
-            },
-          }).catch(() => {}),
-        );
-        return;
+    if (isOnline && onlineMatch?.realtimeSync && canShoot && rules.ballInHand) {
+      const cue = ballsRef.current.find((b) => b.id === 0);
+      if (cue) {
+        cue.x = x;
+        cue.y = y;
+        cue.pocketed = false;
+        cue.pocketAnimProgress = 0;
       }
-
-      wsClient.send({
-        type: 'match:place_cue_ball',
-        matchId: onlineMatch.matchId,
-        x,
-        y,
-      });
+      const nextSeq = realtimeSeqRef.current + 1;
+      realtimeSeqRef.current = nextSeq;
+      localPublishedSeqsRef.current.add(nextSeq);
+      enqueueRealtimeWrite(() =>
+        pushSupabaseMatchAction(onlineMatch.matchId, {
+          seq: nextSeq,
+          lastAction: {
+            type: 'place_cue_ball',
+            actorSlot: yourSlot,
+            seq: nextSeq,
+            x,
+            y,
+            timestamp: Date.now(),
+          },
+        }).catch(() => {}),
+      );
     }
   };
 
@@ -1790,39 +1625,31 @@ export const GameView: React.FC<GameViewProps> = ({
         cueId: activeCueId,
       };
 
-      if (isOnline && onlineMatch && !onlineMatch.realtimeSync) {
-        wsClient.send({
-          type: 'match:shot',
-          matchId: onlineMatch.matchId,
-          ...shot,
-        });
-      } else {
-        if (isOnline && onlineMatch?.realtimeSync) {
-          const nextSeq = realtimeSeqRef.current + 1;
-          realtimeSeqRef.current = nextSeq;
-          localPublishedSeqsRef.current.add(nextSeq);
-          enqueueRealtimeWrite(() =>
-            pushSupabaseMatchAction(onlineMatch.matchId, {
-              seq: nextSeq,
-              lastAction: buildShotAction(yourSlot, nextSeq, shot),
-            }).catch(() => {}),
-          );
-        }
-
-        setAiPreview(null);
-        pendingEventsRef.current.push({ type: 'cue', intensity: shotPower, x: cue.x, y: cue.y });
-        strikeFlashRef.current = 1;
-        audioEngine.playCueHit(shotPower);
-        triggerHaptic(settings.vibrationEnabled, Math.round(10 + shotPower * 25));
-        applyCueShot(ballsRef.current, shot, rules.headstringOnly, getCueStats(activeCueId));
-        localTelemetryRef.current = {
-          firstContactBallId: null,
-          pocketedBallIds: [],
-          railContactAfterFirstHit: false,
-          cushionHitCount: 0,
-        };
-        setSimulating(true);
+      if (isOnline && onlineMatch?.realtimeSync) {
+        const nextSeq = realtimeSeqRef.current + 1;
+        realtimeSeqRef.current = nextSeq;
+        localPublishedSeqsRef.current.add(nextSeq);
+        enqueueRealtimeWrite(() =>
+          pushSupabaseMatchAction(onlineMatch.matchId, {
+            seq: nextSeq,
+            lastAction: buildShotAction(yourSlot, nextSeq, shot),
+          }).catch(() => {}),
+        );
       }
+
+      setAiPreview(null);
+      pendingEventsRef.current.push({ type: 'cue', intensity: shotPower, x: cue.x, y: cue.y });
+      strikeFlashRef.current = 1;
+      audioEngine.playCueHit(shotPower);
+      triggerHaptic(settings.vibrationEnabled, Math.round(10 + shotPower * 25));
+      applyCueShot(ballsRef.current, shot, rules.headstringOnly, getCueStats(activeCueId));
+      localTelemetryRef.current = {
+        firstContactBallId: null,
+        pocketedBallIds: [],
+        railContactAfterFirstHit: false,
+        cushionHitCount: 0,
+      };
+      setSimulating(true);
     },
     [
       activeCueId,
@@ -1910,9 +1737,54 @@ export const GameView: React.FC<GameViewProps> = ({
     }, 55);
   };
 
+  useEffect(() => {
+    return () => {
+      if (selfBubbleTimerRef.current) window.clearTimeout(selfBubbleTimerRef.current);
+      if (oppBubbleTimerRef.current) window.clearTimeout(oppBubbleTimerRef.current);
+      if (botReactTimerRef.current) window.clearTimeout(botReactTimerRef.current);
+    };
+  }, []);
+
+  // Subtle turn chime when control returns to your slot in multi-turn modes
+  useEffect(() => {
+    const prev = prevTurnRef.current;
+    prevTurnRef.current = rules.currentTurn;
+    if (
+      prev !== null &&
+      prev !== rules.currentTurn &&
+      rules.phase !== 'gameover' &&
+      !showVsBanner &&
+      !resultSummary &&
+      subMode !== 'solo' &&
+      rules.currentTurn === yourSlot
+    ) {
+      audioEngine.playTurnChime();
+    }
+  }, [rules.currentTurn, rules.phase, showVsBanner, resultSummary, subMode, yourSlot]);
+
   const sendChat = (text: string, emote = '') => {
-    if (!onlineMatch) return;
-    if (onlineMatch.realtimeSync) {
+    const cleanText = text.trim();
+    if (!cleanText && !emote) return;
+    const now = Date.now();
+    const bubble: ChatBubble = {
+      senderUid: profile.uid,
+      senderName: profile.username,
+      text: cleanText,
+      emote,
+      timestamp: now,
+    };
+
+    setChatHistory((prev) => [...prev.slice(-24), bubble]);
+    setSelfBubble(bubble);
+    if (selfBubbleTimerRef.current) window.clearTimeout(selfBubbleTimerRef.current);
+    selfBubbleTimerRef.current = window.setTimeout(() => {
+      setSelfBubble((cur) => (cur?.timestamp === now ? null : cur));
+    }, 3400);
+
+    if (emote && !cleanText) audioEngine.playReactionPop();
+    else audioEngine.playChatChime();
+
+    if (onlineMatch?.realtimeSync) {
       const nextSeq = realtimeSeqRef.current + 1;
       realtimeSeqRef.current = nextSeq;
       enqueueRealtimeWrite(() =>
@@ -1922,23 +1794,42 @@ export const GameView: React.FC<GameViewProps> = ({
             type: 'chat',
             actorSlot: yourSlot,
             seq: nextSeq,
-            text,
+            text: cleanText,
             emote,
             senderUid: profile.uid,
             senderName: profile.username,
-            timestamp: Date.now(),
+            timestamp: now,
           },
         }).catch(() => {}),
       );
       return;
     }
 
-    wsClient.send({
-      type: 'match:chat',
-      matchId: onlineMatch.matchId,
-      text,
-      emote,
-    });
+    const isVsBotMode = isOnlineBotMatch || subMode === 'vs_ai' || subMode === 'local_2v2_ai';
+    if (isVsBotMode && !chatMutedRef.current && now - botReactAtRef.current > 4000) {
+      botReactAtRef.current = now;
+      const botReplies = ['👏', '🤝', '😎', '🎯'];
+      const chosenEmote = botReplies[Math.floor(Math.random() * botReplies.length)] || '🤝';
+      if (botReactTimerRef.current) window.clearTimeout(botReactTimerRef.current);
+      botReactTimerRef.current = window.setTimeout(() => {
+        if (chatMutedRef.current) return;
+        const ts = Date.now();
+        const botBubble: ChatBubble = {
+          senderUid: pBInfo.uid,
+          senderName: pBInfo.username,
+          text: '',
+          emote: chosenEmote,
+          timestamp: ts,
+        };
+        setChatHistory((prev) => [...prev.slice(-24), botBubble]);
+        setOpponentBubble(botBubble);
+        audioEngine.playReactionPop();
+        if (oppBubbleTimerRef.current) window.clearTimeout(oppBubbleTimerRef.current);
+        oppBubbleTimerRef.current = window.setTimeout(() => {
+          setOpponentBubble((cur) => (cur?.timestamp === ts ? null : cur));
+        }, 3200);
+      }, 1050);
+    }
   };
 
   const currentSuit: BallSuit = getPlayerGroup(rules, rules.currentTurn);
@@ -2151,7 +2042,8 @@ export const GameView: React.FC<GameViewProps> = ({
       data-venue={activeVenue.id}
       className={`h-[100dvh] w-screen text-zinc-100 flex flex-col overflow-hidden select-none relative ${activeVenue.backdropClass}`}
     >
-      {/* Subtle architectural room lighting behind table (zero canvas blur) */}
+      {/* Lightweight architectural venue scenery & ambient light behind the table (zero canvas blur) */}
+      <VenueBackdropDecor venueId={activeVenue.id} />
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0"
@@ -2159,9 +2051,9 @@ export const GameView: React.FC<GameViewProps> = ({
           background: `radial-gradient(ellipse 74% 58% at 50% 54%, ${activeVenue.ambientGlow} 0%, transparent 72%)`,
         }}
       />
-      {/* Luxury Broadcast Tournament Top HUD */}
-      <header className="relative z-20 px-2.5 sm:px-5 py-2 bg-gradient-to-b from-[#131621]/96 via-[#0c0e15]/96 to-[#080a0f]/98 border-b border-amber-400/20 shadow-[0_10px_28px_rgba(0,0,0,0.68)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-2 shrink-0">
-        {/* Left Zone: Exit Button + Team A Player Plate */}
+      {/* Modern Luxury Mafia Broadcast Top HUD */}
+      <header className="relative z-20 px-2.5 sm:px-5 py-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_12px_32px_rgba(0,0,0,0.78),inset_0_-1px_0_rgba(251,191,36,0.12)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-2 shrink-0">
+        {/* Left Zone: Exit Button + Team A Mafia Player Plate */}
         <div className="order-1 flex items-center gap-2 sm:gap-3 min-w-0 lg:flex-1">
           <button
             type="button"
@@ -2187,11 +2079,17 @@ export const GameView: React.FC<GameViewProps> = ({
                       },
                     }).catch(() => {}),
                   );
-                } else {
-                  wsClient.send({ type: 'match:concede', matchId: onlineMatch.matchId });
+                } else if (isOnlineBotMatch && isSupabaseSessionActive()) {
+                  void settleOnlineMatchViaSupabase({
+                    matchId: onlineMatch.matchId,
+                    winnerSlot: 'B',
+                    winReason: 'Player conceded the match.',
+                    shots: Math.max(1, rules.shotCountA),
+                    duration: Math.max(1, Math.round((Date.now() - realtimeMatchStartMsRef.current) / 1000)),
+                    isBot: true,
+                  }).catch(() => {});
                 }
               }
-              wsClient.setActiveReconnectInfo(null);
               onExitToMenu();
             }}
             className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
@@ -2201,30 +2099,58 @@ export const GameView: React.FC<GameViewProps> = ({
 
           <div
             data-testid="team-a-hud"
-            className={`relative flex items-center gap-2.5 px-2.5 sm:px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
+            className={`relative flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
               rules.currentTurn === 'A'
-                ? 'bg-gradient-to-r from-[#222534] via-[#191c28] to-[#131620] border-amber-400/80 shadow-[0_0_22px_rgba(245,158,11,0.22),inset_0_1px_0_rgba(255,255,255,0.16)]'
-                : 'bg-[#0e1017]/95 border-white/10 opacity-85'
+                ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
+                : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
             }`}
           >
             <div className="flex items-center gap-1 shrink-0">
-              <div className={is2v2 && activeSeatIndex === 0 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
-                <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
-              </div>
-              {is2v2 && pA2Info && (
-                <div className={activeSeatIndex === 2 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
-                  <PlayerAvatar avatarId={pA2Info.avatar} customAvatarUrl={pA2Info.customAvatarUrl} frameId={pA2Info.frame} username={pA2Info.username} size="sm" />
-                </div>
+              {is2v2 ? (
+                <>
+                  <div className={activeSeatIndex === 0 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
+                    <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
+                  </div>
+                  {pA2Info && (
+                    <div className={activeSeatIndex === 2 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                      <PlayerAvatar avatarId={pA2Info.avatar} customAvatarUrl={pA2Info.customAvatarUrl} frameId={pA2Info.frame} username={pA2Info.username} size="sm" />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="sm:hidden">
+                    <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
+                  </span>
+                  <span className="hidden sm:inline-flex">
+                    <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="md" />
+                  </span>
+                </>
               )}
             </div>
 
+            {/* Mobile compact label */}
+            <div className="flex sm:hidden flex-col items-start min-w-0">
+              <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[74px]">
+                {pAInfo.username}
+              </span>
+              <div className="flex items-center gap-1">
+                <RankShieldIcon tier={getRankFromPoints(pAInfo.rankPoints ?? profile.rankPoints ?? 0).tier} className="w-3 h-3" />
+                <span className="text-[9px] font-mono-tabular font-black text-amber-300">
+                  LV.{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}
+                </span>
+              </div>
+            </div>
+
+            {/* Desktop rich plate */}
             <div className="hidden sm:flex flex-col items-start gap-1 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/30 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
+                <RankShieldIcon tier={getRankFromPoints(pAInfo.rankPoints ?? profile.rankPoints ?? 0).tier} className="w-3.5 h-3.5" />
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
                   <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                   <span>{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}</span>
                 </span>
-                <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[132px]">
+                <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[136px] tracking-wide">
                   {is2v2 && pA2Info
                     ? activeSeatIndex === 2
                       ? `${pA2Info.username} (A2)`
@@ -2238,12 +2164,12 @@ export const GameView: React.FC<GameViewProps> = ({
         </div>
 
         {/* Mobile Row Break */}
-        <div className="basis-full h-px bg-white/10 lg:hidden order-4" />
+        <div className="basis-full h-px bg-amber-400/15 lg:hidden order-4" />
 
-        {/* Center Zone: Symmetrical Match Plate + Clock + Crisp Turn Status */}
+        {/* Center Zone: Brushed Brass Medallion + Clock + Turn Status */}
         <div className="order-5 lg:order-2 flex flex-col items-center justify-center text-center min-w-0 px-1 sm:px-2 shrink-0">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-[#131622] border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-400/12 border border-amber-400/35 text-amber-300">
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-gradient-to-b from-[#171a27] to-[#0d0f16] border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45)]">
+            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300">
               <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span className="font-mono-tabular font-black text-[11px] sm:text-xs tracking-wide text-[#f8f5ee]">
                 {potAmount > 0
@@ -2275,29 +2201,19 @@ export const GameView: React.FC<GameViewProps> = ({
                 title={
                   onlineMatch?.realtimeSync
                     ? 'Live Cloud Sync'
-                    : localWsStatus === 'connected'
-                      ? `Live Signal (${wsLatencyMs ?? '--'}ms)`
-                      : 'Reconnecting'
+                    : isOnlineBotMatch
+                      ? 'Calibrated Arena Bot'
+                      : 'Supabase Match'
                 }
-                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/35 border border-white/10 font-mono-tabular font-bold text-[10px] text-zinc-200"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 font-mono-tabular font-bold text-[10px] text-zinc-200"
               >
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    onlineMatch?.realtimeSync || localWsStatus === 'connected'
-                      ? 'bg-emerald-400'
-                      : localWsStatus === 'connecting'
-                        ? 'bg-amber-400 animate-pulse'
-                        : 'bg-red-500'
+                    onlineMatch?.realtimeSync ? 'bg-emerald-400' : 'bg-amber-400'
                   }`}
                 />
                 <span>
-                  {onlineMatch?.realtimeSync
-                    ? 'SYNC'
-                    : localWsStatus === 'connected'
-                      ? wsLatencyMs !== null
-                        ? `${wsLatencyMs}ms`
-                        : 'LIVE'
-                      : '...'}
+                  {onlineMatch?.realtimeSync ? 'SYNC' : isOnlineBotMatch ? 'BOT' : 'LIVE'}
                 </span>
               </div>
             )}
@@ -2310,48 +2226,80 @@ export const GameView: React.FC<GameViewProps> = ({
                 ? 'text-amber-300'
                 : rules.ballInHand
                   ? 'text-sky-300'
-                  : 'text-[#d7c6a5]'
+                  : 'text-[#e5d5b3]'
             }`}
           >
             {timeoutFlash || rules.foulReason || turnBanner}
           </div>
         </div>
 
-        {/* Right Zone: Team B Player Plate + Utility Control Bar + Spin Dial */}
+        {/* Right Zone: Team B Mafia Player Plate + Utility Control Dock + Spin Dial */}
         <div className="order-2 lg:order-3 ml-auto lg:ml-0 flex items-center justify-end gap-2 sm:gap-2.5 min-w-0 lg:flex-1">
           <div
             data-testid="team-b-hud"
-            className={`relative flex items-center gap-2.5 px-2.5 sm:px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
+            className={`relative flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
               rules.currentTurn === 'B'
-                ? 'bg-gradient-to-l from-[#2b151c] via-[#1f1419] to-[#141016] border-red-400/80 shadow-[0_0_22px_rgba(239,68,68,0.22),inset_0_1px_0_rgba(255,255,255,0.14)]'
-                : 'bg-[#0e1017]/95 border-white/10 opacity-85'
+                ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80 shadow-[0_0_24px_rgba(239,68,68,0.28),inset_0_1px_0_rgba(255,255,255,0.14)]'
+                : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
             }`}
           >
+            {/* Mobile compact label */}
+            <div className="flex sm:hidden flex-col items-end min-w-0">
+              <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[74px]">
+                {pBInfo.username}
+              </span>
+              <div className="flex items-center gap-1">
+                <span className="text-[9px] font-mono-tabular font-black text-amber-300">
+                  LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
+                </span>
+                {pBInfo.rankPoints !== undefined && (
+                  <RankShieldIcon tier={getRankFromPoints(pBInfo.rankPoints).tier} className="w-3 h-3" />
+                )}
+              </div>
+            </div>
+
+            {/* Desktop rich plate */}
             <div className="hidden sm:flex flex-col items-end gap-1 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
-                <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[132px]">
+                <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[136px] tracking-wide">
                   {is2v2 && pB2Info
                     ? activeSeatIndex === 3
                       ? `${pB2Info.username} (B2)`
                       : `${pBInfo.username} · Team B`
                     : pBInfo.username}
                 </span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/30 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
+                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
                   <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                   <span>{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}</span>
                 </span>
+                {pBInfo.rankPoints !== undefined && (
+                  <RankShieldIcon tier={getRankFromPoints(pBInfo.rankPoints).tier} className="w-3.5 h-3.5" />
+                )}
               </div>
               <div className="flex justify-end">{renderRemainingBalls(rules.groupB, rules.currentTurn === 'B')}</div>
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
-              <div className={is2v2 && activeSeatIndex === 1 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
-                <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
-              </div>
-              {is2v2 && pB2Info && (
-                <div className={activeSeatIndex === 3 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
-                  <PlayerAvatar avatarId={pB2Info.avatar} customAvatarUrl={pB2Info.customAvatarUrl} frameId={pB2Info.frame} username={pB2Info.username} size="sm" />
-                </div>
+              {is2v2 ? (
+                <>
+                  <div className={activeSeatIndex === 1 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
+                    <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
+                  </div>
+                  {pB2Info && (
+                    <div className={activeSeatIndex === 3 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                      <PlayerAvatar avatarId={pB2Info.avatar} customAvatarUrl={pB2Info.customAvatarUrl} frameId={pB2Info.frame} username={pB2Info.username} size="sm" />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="sm:hidden">
+                    <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
+                  </span>
+                  <span className="hidden sm:inline-flex">
+                    <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="md" />
+                  </span>
+                </>
               )}
             </div>
           </div>
@@ -2371,9 +2319,9 @@ export const GameView: React.FC<GameViewProps> = ({
           </div>
         </div>
 
-        {/* Unified Utility Dock + Desktop Spin Dial */}
+        {/* Unified Mafia Brass-Trimmed Utility Dock + Desktop Spin Dial */}
         <div className="order-6 lg:order-4 ml-auto lg:ml-0 flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#11141e] border border-white/12 shadow-inner">
+          <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#0e111b] border border-amber-400/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
             <button
               type="button"
               aria-label={t(lang, 'controlsGuideTitle')}
@@ -2382,8 +2330,13 @@ export const GameView: React.FC<GameViewProps> = ({
                 audioEngine.playClick();
                 setControlsGuideOpen((v) => !v);
                 setCustomizerOpen(false);
+                setChatOpen(false);
               }}
-              className="w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                controlsGuideOpen
+                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+              }`}
             >
               <HelpCircle className="w-4 h-4" />
             </button>
@@ -2397,8 +2350,13 @@ export const GameView: React.FC<GameViewProps> = ({
                   audioEngine.playClick();
                   setCustomizerOpen((v) => !v);
                   setControlsGuideOpen(false);
+                  setChatOpen(false);
                 }}
-                className="hidden sm:inline-flex w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300 items-center justify-center transition-colors shrink-0 cursor-pointer"
+                className={`hidden sm:inline-flex w-8 h-8 rounded-xl items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                  customizerOpen
+                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                    : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+                }`}
               >
                 <Palette className="w-4 h-4" />
               </button>
@@ -2429,19 +2387,24 @@ export const GameView: React.FC<GameViewProps> = ({
               </button>
             )}
 
-            {isOnline && (
-              <button
-                type="button"
-                aria-label={lang === 'id' ? 'Buka Obrolan Pertandingan' : 'Toggle Match Chat'}
-                onClick={() => {
-                  audioEngine.playClick();
-                  setChatOpen((o) => !o);
-                }}
-                className="w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-amber-400 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-              >
-                <MessageSquare className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="match-chat-btn"
+              aria-label={t(lang, 'reactionsChatTitle')}
+              onClick={() => {
+                audioEngine.playClick();
+                setChatOpen((o) => !o);
+                setControlsGuideOpen(false);
+                setCustomizerOpen(false);
+              }}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+                chatOpen
+                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-amber-400 hover:text-amber-300'
+              }`}
+            >
+              <MessageSquare className="w-4 h-4" />
+            </button>
 
             <button
               type="button"
@@ -2565,143 +2528,138 @@ export const GameView: React.FC<GameViewProps> = ({
           />
         </div>
 
-        {/* In-Game Controls Guide Popover */}
+        {/* In-Game Controls Guide Popover (zero backdrop-blur) */}
         {controlsGuideOpen && (
-          <div className="liquid-metal-border absolute top-3 right-4 z-30 w-80 bg-[#12141a] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-2.5">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-xs font-extrabold text-zinc-100">
-                {t(lang, 'controlsGuideTitle')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setControlsGuideOpen(false)}
-                className="text-xs font-bold text-amber-300 hover:text-amber-200"
-              >
-                {lang === 'id' ? 'Tutup' : 'Done'}
-              </button>
-            </div>
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              {t(lang, 'controlsTouchMouse')}
-            </p>
-            <div className="space-y-1.5 pt-1 text-[11px]">
-              <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
-                <span className="text-zinc-300 font-semibold">{t(lang, 'keyAimLeft')}</span>
-                <span className="font-mono-tabular font-bold text-zinc-100">
-                  {formatKeyLabel(bindings.aimLeft)}
+          <div className="animate-popover-in absolute top-2 right-3 z-30 w-80">
+            <div className="liquid-metal-border w-full bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-extrabold text-zinc-100">
+                  {t(lang, 'controlsGuideTitle')}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setControlsGuideOpen(false)}
+                  className="text-xs font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                >
+                  {lang === 'id' ? 'Tutup' : 'Done'}
+                </button>
               </div>
-              <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
-                <span className="text-zinc-300 font-semibold">{t(lang, 'keyAimRight')}</span>
-                <span className="font-mono-tabular font-bold text-zinc-100">
-                  {formatKeyLabel(bindings.aimRight)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
-                <span className="text-zinc-300 font-semibold">{t(lang, 'keyPowerUp')}</span>
-                <span className="font-mono-tabular font-bold text-zinc-100">
-                  {formatKeyLabel(bindings.powerUp)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
-                <span className="text-zinc-300 font-semibold">{t(lang, 'keyPowerDown')}</span>
-                <span className="font-mono-tabular font-bold text-zinc-100">
-                  {formatKeyLabel(bindings.powerDown)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between bg-amber-500/15 rounded-lg px-2.5 py-1.5 border border-amber-400/40">
-                <span className="text-amber-200 font-semibold">{t(lang, 'keyShoot')}</span>
-                <span className="font-mono-tabular font-bold text-amber-300">
-                  {formatKeyLabel(bindings.shoot)}
-                </span>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                {t(lang, 'controlsTouchMouse')}
+              </p>
+              <div className="space-y-1.5 pt-1 text-[11px]">
+                <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
+                  <span className="text-zinc-300 font-semibold">{t(lang, 'keyAimLeft')}</span>
+                  <span className="font-mono-tabular font-bold text-zinc-100">
+                    {formatKeyLabel(bindings.aimLeft)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
+                  <span className="text-zinc-300 font-semibold">{t(lang, 'keyAimRight')}</span>
+                  <span className="font-mono-tabular font-bold text-zinc-100">
+                    {formatKeyLabel(bindings.aimRight)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
+                  <span className="text-zinc-300 font-semibold">{t(lang, 'keyPowerUp')}</span>
+                  <span className="font-mono-tabular font-bold text-zinc-100">
+                    {formatKeyLabel(bindings.powerUp)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between bg-[#0b0c10] border border-white/10 rounded-lg px-2.5 py-1.5">
+                  <span className="text-zinc-300 font-semibold">{t(lang, 'keyPowerDown')}</span>
+                  <span className="font-mono-tabular font-bold text-zinc-100">
+                    {formatKeyLabel(bindings.powerDown)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between bg-amber-500/15 rounded-lg px-2.5 py-1.5 border border-amber-400/40">
+                  <span className="text-amber-200 font-semibold">{t(lang, 'keyShoot')}</span>
+                  <span className="font-mono-tabular font-bold text-amber-300">
+                    {formatKeyLabel(bindings.shoot)}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* Live In-Game Table & Cue Customizer Popover */}
+        {/* Live In-Game Table, Cue & Venue Customizer Popover (only owned items selectable) */}
         {!isOnline && customizerOpen && onQuickEquip && (
-          <div className="liquid-metal-border absolute top-3 right-4 z-30 w-72 bg-[#12141a] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-xs font-extrabold text-zinc-100">
-                {lang === 'id' ? 'Pilih Meja & Stik' : 'Table & Cue Switcher'}
-              </span>
-              <button
-                type="button"
-                onClick={() => setCustomizerOpen(false)}
-                className="text-[11px] font-bold text-amber-300 hover:text-amber-200"
-              >
-                {lang === 'id' ? 'Selesai' : 'Done'}
-              </button>
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
-                {lang === 'id' ? 'Taplak Meja' : 'Table Cloth'}
+          <div className="animate-popover-in absolute top-2 right-3 z-30 w-80">
+            <div className="liquid-metal-border w-full max-h-[72dvh] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3">
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-extrabold text-zinc-100">
+                  {lang === 'id' ? 'Meja, Stik & Suasana' : 'Table, Cue & Venue'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCustomizerOpen(false)}
+                  className="text-[11px] font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                >
+                  {lang === 'id' ? 'Selesai' : 'Done'}
+                </button>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ownedTables.map((tbl) => (
-                  <button
-                    key={tbl.id}
-                    type="button"
-                    onClick={() => onQuickEquip(tbl.id)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 ${
-                      profile.equippedTable === tbl.id
-                        ? 'neu-btn-gold'
-                        : 'neu-inset text-zinc-300'
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full border border-white/25"
-                      style={{ backgroundColor: tbl.primaryColor }}
-                    />
-                    <span>{tbl.name.split(' ')[0]}</span>
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
+                  {lang === 'id' ? 'Meja Dimiliki' : 'Owned Tables'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ownedTables.map((tbl) => (
+                    <button
+                      key={tbl.id}
+                      type="button"
+                      data-selected={profile.equippedTable === tbl.id ? 'true' : 'false'}
+                      onClick={() => onQuickEquip(tbl.id)}
+                      className="zenn-option-card px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25 shrink-0"
+                        style={{ backgroundColor: tbl.primaryColor }}
+                      />
+                      <span>{tbl.name}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
-                {lang === 'id' ? 'Stik Biliar' : 'Cue Stick'}
+              <div className="space-y-1.5">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
+                  {lang === 'id' ? 'Stik Dimiliki' : 'Owned Cues'}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ownedCues.map((cue) => (
+                    <button
+                      key={cue.id}
+                      type="button"
+                      data-selected={profile.equippedCue === cue.id ? 'true' : 'false'}
+                      onClick={() => onQuickEquip(cue.id)}
+                      className="zenn-option-card px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer"
+                    >
+                      {cue.name}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ownedCues.map((cue) => (
-                  <button
-                    key={cue.id}
-                    type="button"
-                    onClick={() => onQuickEquip(cue.id)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold ${
-                      profile.equippedCue === cue.id
-                        ? 'neu-btn-gold'
-                        : 'neu-inset text-zinc-300'
-                    }`}
-                  >
-                    {cue.name.replace(' Cue', '')}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
-                {t(lang, 'venue')}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {ownedVenues.map((ven) => (
-                  <button
-                    key={ven.id}
-                    type="button"
-                    onClick={() => onQuickEquip(ven.id)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer ${
-                      (profile.equippedVenue || 'venue_billiard_cafe') === ven.id
-                        ? 'neu-btn-gold'
-                        : 'neu-inset text-zinc-300'
-                    }`}
-                  >
-                    <span
-                      className="w-3 h-3 rounded-full border border-white/25"
-                      style={{ backgroundColor: ven.primaryColor }}
-                    />
-                    <span>{ven.name.split(' ')[0]}</span>
-                  </button>
-                ))}
+              <div className="space-y-1.5">
+                <div className="text-[10px] uppercase tracking-wider font-bold text-zinc-400">
+                  {t(lang, 'venue')}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {ownedVenues.map((ven) => (
+                    <button
+                      key={ven.id}
+                      type="button"
+                      data-selected={(profile.equippedVenue || 'venue_billiard_cafe') === ven.id ? 'true' : 'false'}
+                      onClick={() => onQuickEquip(ven.id)}
+                      className="zenn-option-card px-2.5 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/25 shrink-0"
+                        style={{ backgroundColor: ven.accentColor }}
+                      />
+                      <span>{ven.name}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -2717,29 +2675,35 @@ export const GameView: React.FC<GameViewProps> = ({
           />
         </div>
 
-        {/* Opponent Speech Bubble */}
-        {opponentBubble && (
-          <div className="liquid-metal-border absolute top-3 right-16 z-30 bg-[#12141a] text-zinc-100 rounded-xl px-3.5 py-2 shadow-2xl max-w-xs pointer-events-none">
-            <div className="text-[10px] font-extrabold text-amber-300">{opponentBubble.senderName}</div>
-            <div className="text-sm text-zinc-100">
-              {opponentBubble.emote} {opponentBubble.text}
+        {/* Non-Intrusive Self Reaction / Speech Bubble (Anchored cleanly under Team A HUD) */}
+        {selfBubble && (
+          <div
+            data-testid="self-chat-bubble"
+            className="animate-reaction-bubble-in absolute top-2 left-3 z-30 bg-[#101219] border border-amber-400/50 text-zinc-100 rounded-2xl px-3 py-1.5 shadow-[0_12px_28px_rgba(0,0,0,0.72)] max-w-[220px] pointer-events-none"
+          >
+            <div className="text-[9px] font-black uppercase tracking-wider text-amber-300 truncate">
+              {selfBubble.senderName}
+            </div>
+            <div className="text-xs sm:text-sm font-semibold text-[#f8f5ee] flex items-center gap-1.5 leading-snug">
+              {selfBubble.emote && <span className="text-lg leading-none">{selfBubble.emote}</span>}
+              {selfBubble.text && <span>{selfBubble.text}</span>}
             </div>
           </div>
         )}
 
-        {/* Reconnect / Opponent Disconnected Warning */}
-        {isOnline && !onlineMatch?.realtimeSync && (localWsStatus !== 'connected' || opponentDisconnectSec !== null) && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-red-900/95 border border-amber-400/70 rounded-xl px-4 py-2 flex items-center gap-2 text-xs font-semibold text-amber-100 shadow-2xl pointer-events-none">
-            <WifiOff className="w-4 h-4 text-amber-300" />
-            <span>
-              {localWsStatus !== 'connected'
-                ? lang === 'id'
-                  ? 'Menghubungkan ulang ke server permainan...'
-                  : 'Reconnecting to game server...'
-                : lang === 'id'
-                  ? `Lawan terputus. Menunggu ${opponentDisconnectSec}s untuk kembali...`
-                  : `Opponent disconnected. Waiting ${opponentDisconnectSec}s to reconnect...`}
-            </span>
+        {/* Non-Intrusive Opponent Reaction / Speech Bubble (Anchored cleanly under Team B HUD) */}
+        {opponentBubble && !chatOpen && (
+          <div
+            data-testid="opponent-chat-bubble"
+            className="animate-reaction-bubble-in absolute top-2 right-3 z-30 bg-[#141016] border border-rose-400/50 text-zinc-100 rounded-2xl px-3 py-1.5 shadow-[0_12px_28px_rgba(0,0,0,0.72)] max-w-[220px] pointer-events-none text-right"
+          >
+            <div className="text-[9px] font-black uppercase tracking-wider text-rose-300 truncate">
+              {opponentBubble.senderName}
+            </div>
+            <div className="text-xs sm:text-sm font-semibold text-[#f8f5ee] inline-flex items-center justify-end gap-1.5 leading-snug">
+              {opponentBubble.text && <span>{opponentBubble.text}</span>}
+              {opponentBubble.emote && <span className="text-lg leading-none">{opponentBubble.emote}</span>}
+            </div>
           </div>
         )}
 
@@ -2772,92 +2736,150 @@ export const GameView: React.FC<GameViewProps> = ({
           </div>
         )}
 
-        {/* Chat & Emote Drawer */}
-        {isOnline && chatOpen && (
-          <div className="liquid-metal-border absolute top-3 right-16 z-30 w-72 sm:w-80 bg-[#12141a] text-zinc-100 rounded-2xl p-3.5 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <span className="text-xs font-extrabold text-zinc-100">
-                {lang === 'id' ? 'Obrolan & Emote' : 'Match Chat & Emotes'}
+        {/* Compact Top-Right Corner Emoji & Quick Chat Popover (Available in ALL modes, zero backdrop-blur) */}
+        {chatOpen && (
+          <div className="animate-popover-in absolute top-2 right-3 z-30 w-[276px] sm:w-[296px]">
+            <div
+              data-testid="match-chat-popover"
+              className="liquid-metal-border w-full bg-[#101219] text-zinc-100 rounded-2xl p-3 shadow-[0_20px_48px_rgba(0,0,0,0.85)] space-y-2.5"
+            >
+            <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <span className="text-xs font-display font-black tracking-wide text-[#f8f5ee] truncate">
+                {t(lang, 'reactionsChatTitle')}
               </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  data-testid="mute-chat-btn"
+                  onClick={() => setChatMuted((m) => !m)}
+                  className={`text-[10px] px-2 py-0.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                    chatMuted
+                      ? 'bg-red-700 text-white'
+                      : 'bg-[#1a1d26] hover:bg-[#232734] text-zinc-200 border border-white/10'
+                  }`}
+                >
+                  {chatMuted ? t(lang, 'unmuteChat') : t(lang, 'muteChat')}
+                </button>
+                <button
+                  type="button"
+                  aria-label={lang === 'id' ? 'Tutup' : 'Close'}
+                  onClick={() => setChatOpen(false)}
+                  className="p-1 rounded-lg bg-[#1a1d26] hover:bg-[#252936] text-zinc-400 hover:text-zinc-100 border border-white/10 transition-colors cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Segmented Tab Switcher */}
+            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#090a0f] border border-white/10">
               <button
                 type="button"
-                onClick={() => setChatMuted((m) => !m)}
-                className={`text-[11px] px-2 py-0.5 rounded font-semibold ${
-                  chatMuted ? 'bg-red-700 text-white' : 'bg-[#1a1d26] text-zinc-200 border border-white/10'
+                data-testid="chat-tab-emoji"
+                onClick={() => setChatTab('emoji')}
+                className={`py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  chatTab === 'emoji'
+                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                    : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {chatMuted ? (lang === 'id' ? 'Dibisukan' : 'Muted') : lang === 'id' ? 'Bisukan' : 'Mute Opponent'}
+                <Smile className="w-3.5 h-3.5" />
+                <span>{t(lang, 'chatTabEmoji')}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="chat-tab-phrases"
+                onClick={() => setChatTab('chat')}
+                className={`py-1 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                  chatTab === 'chat'
+                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>{t(lang, 'chatTabPhrases')}</span>
               </button>
             </div>
 
-            {/* Emotes */}
-            <div className="grid grid-cols-6 gap-1">
-              {BILLIARD_EMOTES.map((em) => (
-                <button
-                  key={em}
-                  type="button"
-                  onClick={() => sendChat('', em)}
-                  className="py-1.5 rounded-lg bg-[#161820] hover:bg-[#1f232e] border border-white/10 text-base transition-colors"
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
-
-            {/* Quick Phrases */}
-            <div className="grid grid-cols-2 gap-1.5">
-              {QUICK_CHAT_MESSAGES.map((phrase) => (
-                <button
-                  key={phrase}
-                  type="button"
-                  onClick={() => sendChat(phrase)}
-                  className="px-2 py-1.5 rounded-lg bg-[#0b0c10] hover:bg-[#181b24] border border-white/10 text-[11px] font-medium text-zinc-200 truncate transition-colors"
-                >
-                  {phrase}
-                </button>
-              ))}
-            </div>
-
-            {/* Recent Messages */}
-            {chatHistory.length > 0 && (
-              <div className="max-h-28 overflow-y-auto space-y-1 text-[11px] bg-[#0b0c10] border border-white/10 rounded-lg p-2">
-                {chatHistory.map((c, i) => (
-                  <div key={`${c.timestamp}-${i}`} className="text-zinc-200">
-                    <span className="font-bold text-amber-300">{c.senderName}: </span>
-                    <span>
-                      {c.emote} {c.text}
-                    </span>
-                  </div>
+            {chatTab === 'emoji' ? (
+              <div className="grid grid-cols-4 gap-1.5">
+                {BILLIARD_EMOTES.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    aria-label={`Send ${em}`}
+                    onClick={() => {
+                      sendChat('', em);
+                      setChatOpen(false);
+                    }}
+                    className="py-2 rounded-xl bg-[#161923] hover:bg-amber-400/15 border border-white/10 hover:border-amber-400/45 text-xl transition-all active:scale-95 cursor-pointer"
+                  >
+                    {em}
+                  </button>
                 ))}
               </div>
-            )}
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {QUICK_CHAT_PAIRS.map((pair) => {
+                    const phrase = lang === 'id' ? pair.id : pair.en;
+                    return (
+                      <button
+                        key={pair.en}
+                        type="button"
+                        onClick={() => {
+                          sendChat(phrase);
+                          setChatOpen(false);
+                        }}
+                        className="px-2 py-1.5 rounded-lg bg-[#0b0c10] hover:bg-[#191d28] border border-white/10 hover:border-amber-400/40 text-[11px] font-semibold text-zinc-200 truncate text-left transition-colors cursor-pointer"
+                      >
+                        {phrase}
+                      </button>
+                    );
+                  })}
+                </div>
 
-            {/* Custom Short Message */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!chatInput.trim()) return;
-                sendChat(chatInput.trim());
-                setChatInput('');
-              }}
-              className="flex gap-1.5"
-            >
-              <input
-                type="text"
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                maxLength={64}
-                placeholder={lang === 'id' ? 'Tulis pesan...' : 'Say something...'}
-                className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0b0c10] border border-white/12 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
-              />
-              <button
-                type="submit"
-                aria-label="Send message"
-                className="p-1.5 rounded-lg neu-btn-gold"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
-            </form>
+                {chatHistory.length > 0 && (
+                  <div className="max-h-20 overflow-y-auto space-y-1 text-[11px] bg-[#08090d] border border-white/10 rounded-lg p-2">
+                    {chatHistory.slice(-5).map((c, i) => (
+                      <div key={`${c.timestamp}-${i}`} className="text-zinc-200 leading-tight">
+                        <span className="font-bold text-amber-300">{c.senderName}: </span>
+                        <span>
+                          {c.emote} {c.text}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!chatInput.trim()) return;
+                    sendChat(chatInput.trim());
+                    setChatInput('');
+                  }}
+                  className="flex gap-1.5"
+                >
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    maxLength={64}
+                    placeholder={lang === 'id' ? 'Tulis pesan...' : 'Say something...'}
+                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#0b0c10] border border-white/12 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="Send message"
+                    className="px-2.5 py-1.5 rounded-lg neu-btn-gold cursor-pointer shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                  </button>
+                </form>
+              </div>
+            )}
+            </div>
           </div>
         )}
       </main>
@@ -2883,20 +2905,15 @@ export const GameView: React.FC<GameViewProps> = ({
               setResultSummary((prev) =>
                 prev ? { ...prev, rematchRequestedByYou: true, rematchStatus: 'requested' } : prev,
               );
-            } else if (onlineMatch) {
-              wsClient.send({ type: 'match:rematch', matchId: onlineMatch.matchId });
-              setResultSummary((prev) =>
-                prev ? { ...prev, rematchRequestedByYou: true, rematchStatus: 'requested' } : prev,
-              );
+            } else if (isOnlineBotMatch && onlineMatch?.gameMode === 'quick_match') {
+              resetPracticeMatch();
             }
           }}
           onAcceptRematch={
-            isOnline
+            isOnline && onlineMatch?.realtimeSync
               ? () => {
-                  if (onlineMatch?.realtimeSync && realtimeMatchDocRef.current) {
+                  if (realtimeMatchDocRef.current) {
                     void respondSupabaseRematch(realtimeMatchDocRef.current, true);
-                  } else if (onlineMatch) {
-                    wsClient.send({ type: 'match:rematch', matchId: onlineMatch.matchId });
                   }
                   setResultSummary((prev) =>
                     prev ? { ...prev, rematchRequestedByYou: true, rematchStatus: 'requested' } : prev,
@@ -2905,12 +2922,10 @@ export const GameView: React.FC<GameViewProps> = ({
               : undefined
           }
           onDeclineRematch={
-            isOnline
+            isOnline && onlineMatch?.realtimeSync
               ? () => {
-                  if (onlineMatch?.realtimeSync && realtimeMatchDocRef.current) {
+                  if (realtimeMatchDocRef.current) {
                     void respondSupabaseRematch(realtimeMatchDocRef.current, false);
-                  } else if (onlineMatch) {
-                    wsClient.send({ type: 'match:rematch_decline', matchId: onlineMatch.matchId });
                   }
                   setResultSummary((prev) =>
                     prev ? { ...prev, rematchRequestedByOpponent: false, rematchStatus: 'declined' } : prev,
@@ -2921,13 +2936,11 @@ export const GameView: React.FC<GameViewProps> = ({
           onFindRankedMatch={
             onlineMatch?.gameMode === 'online_ranked'
               ? () => {
-                  wsClient.setActiveReconnectInfo(null);
                   (onPlayAgainRanked || onExitToMenu)();
                 }
               : undefined
           }
           onBackHome={() => {
-            wsClient.setActiveReconnectInfo(null);
             onExitToMenu();
           }}
           onInviteFriend={isOnline ? onInviteFriendFromResult : undefined}

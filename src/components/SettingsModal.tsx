@@ -185,7 +185,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={t(lang, 'settings')}
-        className="w-full max-w-xl max-h-[90vh] rounded-3xl liquid-metal-border glass-panel mafia-texture-surface flex flex-col overflow-hidden text-[#f4f1ea]"
+        className="w-full max-w-xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
@@ -194,7 +194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             aria-label={lang === 'id' ? 'Tutup Pengaturan' : 'Close Settings'}
             onClick={onClose}
-            className="w-9 h-9 rounded-full neu-inset flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer transition-colors"
+            className="w-9 h-9 rounded-full neu-inset flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -202,7 +202,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Clean 3-Tab Segmented Switcher */}
         <div className="px-5 sm:px-6 pt-3.5 shrink-0">
-          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl neu-inset">
+          <div className="grid grid-cols-3 gap-1.5 zenn-segmented-track">
             {[
               { id: 'audio' as const, label: t(lang, 'settingsTabAudio'), icon: Music },
               { id: 'controls' as const, label: t(lang, 'settingsTabControls'), icon: Gamepad2 },
@@ -214,15 +214,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={id}
                   type="button"
                   data-testid={`settings-tab-${id}`}
+                  data-selected={selected ? 'true' : 'false'}
                   onClick={() => {
                     audioEngine.playClick();
                     setActiveTab(id);
                   }}
-                  className={`py-2 px-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                    selected
-                      ? 'neu-surface border border-amber-400/60 text-amber-300 shadow-sm'
-                      : 'text-[#a69a87] hover:text-[#f4f1ea]'
-                  }`}
+                  className="zenn-option-pill py-2 px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <TabIcon className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{label}</span>
@@ -233,7 +230,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable Inner Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-3.5">
+        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-3.5">
           {activeTab === 'audio' && (
             <>
               {/* Language & Graphics Quality */}
@@ -249,15 +246,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={l.id}
                         type="button"
                         data-testid={`settings-lang-${l.id}`}
+                        data-selected={settings.language === l.id ? 'true' : 'false'}
                         onClick={() => {
                           audioEngine.playClick();
                           onUpdateSettings({ ...settings, language: l.id });
                         }}
-                        className={`py-2 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
-                          settings.language === l.id
-                            ? 'neu-surface border-amber-400/70 text-amber-300'
-                            : 'bg-white/[0.03] border-white/10 text-zinc-300 hover:bg-white/[0.07]'
-                        }`}
+                        className="zenn-option-pill py-2 px-2 text-xs font-bold cursor-pointer"
                       >
                         {l.label}
                       </button>
@@ -279,15 +273,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <button
                         key={q.id}
                         type="button"
+                        data-selected={settings.graphicsQuality === q.id ? 'true' : 'false'}
                         onClick={() => {
                           audioEngine.playClick();
                           onUpdateSettings({ ...settings, graphicsQuality: q.id });
                         }}
-                        className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer border ${
-                          settings.graphicsQuality === q.id
-                            ? 'neu-surface border-amber-400/70 text-amber-300'
-                            : 'bg-white/[0.03] border-white/10 text-zinc-300 hover:bg-white/[0.07]'
-                        }`}
+                        className="zenn-option-pill py-2 px-1 text-[11px] font-bold cursor-pointer truncate"
                       >
                         {q.label}
                       </button>
@@ -433,15 +424,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <button
                           key={opt.id}
                           type="button"
+                          data-selected={selected ? 'true' : 'false'}
                           onClick={() => {
                             audioEngine.playClick();
                             onUpdateSettings({ ...settings, aimGuide: opt.id });
                           }}
-                          className={`py-2 rounded-xl text-xs font-bold transition-all cursor-pointer border ${
-                            selected
-                              ? 'neu-surface border-amber-400/70 text-amber-300'
-                              : 'bg-white/[0.03] border-white/10 text-zinc-300 hover:bg-white/[0.07]'
-                          }`}
+                          className="zenn-option-pill py-2 px-2 text-xs font-bold cursor-pointer"
                         >
                           {opt.label}
                         </button>

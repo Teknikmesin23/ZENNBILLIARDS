@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, BarChart3, Camera, Check, Copy, ImagePlus, Trash2, Trophy, X, ZoomIn } from 'lucide-react';
+import { Award, BarChart3, Camera, Check, Copy, ImagePlus, Trash2, X, ZoomIn } from 'lucide-react';
 import {
   AVATAR_EXPORT_SIZE,
   computeSquareCropRect,
@@ -10,13 +10,14 @@ import {
 } from '../game/avatarCrop.ts';
 import { AVATAR_ASSETS, SHOP_CATALOG } from '../game/constants.ts';
 import { formatPlayerId, stripPlayerId } from '../game/playerId.ts';
-import { getRankFromPoints, normalizePlayerStats } from '../game/rank.ts';
+import { normalizePlayerStats } from '../game/rank.ts';
 import type { UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { fetchSupabaseMatchHistory } from '../services/supabase.ts';
 import { t, type Language } from '../services/i18n.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { RankBadge } from './RankBadge.tsx';
+import { isTierAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
 
 interface MatchHistoryItem {
   matchId: string;
@@ -117,7 +118,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const stats = normalizePlayerStats(profile.stats);
-  const highestRank = getRankFromPoints(Math.max(profile.highestRankPoints ?? 0, profile.rankPoints ?? 0));
   const ownedAvatars = SHOP_CATALOG.filter(
     (i) => i.category === 'avatar' && profile.ownedItems.includes(i.id),
   );
@@ -294,13 +294,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={t(language, 'profile')}
-        className="w-full max-w-2xl max-h-[92vh] rounded-3xl liquid-metal-border glass-panel mafia-texture-surface flex flex-col overflow-hidden text-[#f4f1ea]"
+        className="w-full max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Clean Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <h2 className="font-display text-xl font-black text-[#f8f5ee]">{t(language, 'profile')}</h2>
-            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/12 text-[10px] font-bold text-amber-300">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <h2 className="font-display text-xl font-black text-[#f8f5ee] truncate">{t(language, 'profile')}</h2>
+            <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/12 text-[10px] font-bold text-amber-300 shrink-0">
               {providerLabel}
             </span>
           </div>
@@ -308,14 +308,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             type="button"
             aria-label={isId ? 'Tutup Profil' : 'Close Profile'}
             onClick={onClose}
-            className="w-9 h-9 rounded-full neu-inset flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer transition-colors"
+            className="w-9 h-9 rounded-full neu-inset flex items-center justify-center text-zinc-300 hover:text-white cursor-pointer transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 space-y-4">
+        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
           {/* Redesigned Luxury Player Dossier Header */}
           <div className="rounded-2xl border border-white/12 bg-gradient-to-br from-[#1b1e2a]/90 via-[#12141c]/95 to-[#0b0d12]/98 p-4 sm:p-5 shadow-inner">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -372,19 +372,16 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
 
           {/* Segmented Tabs */}
-          <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl neu-inset">
+          <div className="grid grid-cols-2 gap-1.5 zenn-segmented-track">
             <button
               type="button"
               data-testid="profile-tab-stats"
+              data-selected={activeTab === 'stats' ? 'true' : 'false'}
               onClick={() => {
                 audioEngine.playClick();
                 setActiveTab('stats');
               }}
-              className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                activeTab === 'stats'
-                  ? 'neu-surface border border-amber-400/60 text-amber-300 shadow-sm'
-                  : 'text-[#a69a87] hover:text-[#f4f1ea]'
-              }`}
+              className="zenn-option-pill py-2.5 px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <BarChart3 className="w-3.5 h-3.5" />
               <span>{t(language, 'statsTab')}</span>
@@ -392,15 +389,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             <button
               type="button"
               data-testid="profile-tab-customize"
+              data-selected={activeTab === 'customize' ? 'true' : 'false'}
               onClick={() => {
                 audioEngine.playClick();
                 setActiveTab('customize');
               }}
-              className={`py-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                activeTab === 'customize'
-                  ? 'neu-surface border border-amber-400/60 text-amber-300 shadow-sm'
-                  : 'text-[#a69a87] hover:text-[#f4f1ea]'
-              }`}
+              className="zenn-option-pill py-2.5 px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" />
               <span>{t(language, 'customizeTab')}</span>
@@ -409,19 +403,6 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           {activeTab === 'stats' && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
-                <div className="sm:col-span-2">
-                  <RankBadge rankPoints={profile.rankPoints ?? 0} size="lg" showProgress language={language} className="h-full" />
-                </div>
-                <div className="flex flex-col justify-between px-3.5 py-3 rounded-2xl neu-inset text-xs gap-2">
-                  <span className="font-bold uppercase tracking-wider text-[10px] text-[#a69a87] flex items-center gap-1.5">
-                    <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                    <span>{t(language, 'highestRank')}</span>
-                  </span>
-                  <RankBadge rankPoints={highestRank.points} size="sm" showPoints language={language} />
-                </div>
-              </div>
-
               {/* Overall 4-stat grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                 <div className="p-3 rounded-2xl neu-inset">
@@ -679,12 +660,19 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         : 'border-transparent opacity-75 hover:opacity-100'
                     }`}
                   >
-                    <img
-                      src={AVATAR_ASSETS[item.id]}
-                      alt={item.name}
-                      referrerPolicy="no-referrer"
-                      className="w-12 h-12 rounded-full object-cover"
-                    />
+                    {isTierAvatarId(item.id) ? (
+                      <TierAvatarArtwork
+                        avatarId={item.id}
+                        className="w-12 h-12 rounded-full overflow-hidden"
+                      />
+                    ) : (
+                      <img
+                        src={AVATAR_ASSETS[item.id]}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        className="w-12 h-12 rounded-full object-cover"
+                      />
+                    )}
                   </button>
                 ))}
               </div>
@@ -702,15 +690,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     <button
                       key={item.id}
                       type="button"
+                      data-selected={selected ? 'true' : 'false'}
                       onClick={() => {
                         audioEngine.playClick();
                         setFrame(item.id);
                       }}
-                      className={`p-2 rounded-xl flex items-center gap-2 text-left text-xs font-bold transition-all cursor-pointer ${
-                        selected
-                          ? 'neu-surface border border-amber-400/70 text-amber-300'
-                          : 'neu-inset text-[#d7c6a5] hover:text-[#f4f1ea]'
-                      }`}
+                      className="zenn-option-card p-2 flex items-center gap-2 text-left text-xs font-bold cursor-pointer"
                     >
                       <PlayerAvatar
                         avatarId={avatar}

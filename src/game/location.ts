@@ -2,6 +2,31 @@ import type { PlayerLocation } from './types.ts';
 
 const BLOCKED_UID_PREFIXES = ['guest_', 'local_guest_', 'bot_', 'ranked_bot_', 'practice_', 'ai_'];
 
+export function isDisallowedTestOrBotUsername(rawName: unknown): boolean {
+  const username = typeof rawName === 'string' ? rawName.trim() : '';
+  if (!username) return true;
+
+  // Guests & system bots
+  if (/^Guest(?:[_\s.-]*[0-9A-Za-z]+)?$/i.test(username)) return true;
+  if (/^(?:zenn\s*bot|master\s*bot|club\s*(?:ally\s*)?bot|bot_[a-z0-9_]+|zenn\s*ai\b)/i.test(username)) {
+    return true;
+  }
+
+  // Tester / QA / Dummy / Demo / Staging accounts
+  if (/^(?:zenn)?tester[_\s.-]*\d*$/i.test(username)) return true;
+  if (/^testplayer[_\s.-]*\d*$/i.test(username)) return true;
+  if (/^(?:test|tester|qa|demo|dummy|fake|staging|sandbox)\d*$/i.test(username)) return true;
+  if (/^(?:test|tester|qa|demo|dummy|fake|staging|sandbox)[_\s.-]+[a-z0-9_.-]+$/i.test(username)) {
+    return true;
+  }
+  if (/\b(?:test\s*player|test\s*user|test\s*account|dummy\s*user|dummy\s*account|qa\s*tester|qa\s*user|qa\s*account|fake\s*user|demo\s*user|sandbox\s*user)\b/i.test(username)) {
+    return true;
+  }
+  if (/\btester\d*$/i.test(username)) return true;
+
+  return false;
+}
+
 export function isRealRegisteredPlayer(candidate: {
   uid?: string;
   authProvider?: string;
@@ -17,13 +42,12 @@ export function isRealRegisteredPlayer(candidate: {
     if (lowerUid.startsWith(prefix)) return false;
   }
 
-  if (candidate.authProvider) {
-    return candidate.authProvider === 'google' || candidate.authProvider === 'email';
+  if (isDisallowedTestOrBotUsername(candidate.username)) {
+    return false;
   }
 
-  const username = (candidate.username || '').trim();
-  if (!username || /^Guest(?:_[0-9]+)?$/i.test(username) || /^Zenn Bot/i.test(username)) {
-    return false;
+  if (candidate.authProvider) {
+    return candidate.authProvider === 'google' || candidate.authProvider === 'email';
   }
 
   return true;

@@ -120,6 +120,124 @@ export const RankShieldIcon: React.FC<{ tier: RankTier; className?: string }> = 
   );
 };
 
+export const RankEmblem: React.FC<{ tier: RankTier; className?: string }> = ({
+  tier,
+  className = 'w-28 h-28',
+}) => {
+  const vis = TIER_VISUALS[tier];
+  const gradId = `zenn-crest-${tier.toLowerCase()}`;
+  const innerGradId = `zenn-crest-inner-${tier.toLowerCase()}`;
+
+  return (
+    <svg viewBox="0 0 120 120" fill="none" className={`${className} shrink-0`} aria-hidden="true">
+      <defs>
+        <linearGradient id={gradId} x1="20" y1="10" x2="100" y2="110" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={vis.trim} />
+          <stop offset="45%" stopColor={vis.primary} />
+          <stop offset="100%" stopColor={vis.secondary} />
+        </linearGradient>
+        <linearGradient id={innerGradId} x1="60" y1="18" x2="60" y2="102" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#1b1e28" />
+          <stop offset="100%" stopColor="#090b10" />
+        </linearGradient>
+      </defs>
+
+      {/* Outer Ornamental Wings */}
+      <path
+        d="M14 42L32 34V54L18 60L14 42ZM106 42L88 34V54L102 60L106 42Z"
+        fill={vis.secondary}
+        opacity="0.72"
+      />
+      <path
+        d="M20 65L33 60V74L23 78L20 65ZM100 65L87 60V74L97 78L100 65Z"
+        fill={vis.primary}
+        opacity="0.45"
+      />
+
+      {/* Top Crown Accent */}
+      <path
+        d="M44 20L52 10L60 17L68 10L76 20H44Z"
+        fill={tier === 'Grandmaster' || tier === 'Master' || tier === 'Gold' ? '#fbbf24' : vis.trim}
+        opacity={tier === 'Silver' ? 0.5 : 0.95}
+      />
+
+      {/* Primary Shield Chassis */}
+      <path
+        d="M60 16L96 31V60.5C96 84 80.5 101.8 60 109C39.5 101.8 24 84 24 60.5V31L60 16Z"
+        fill={`url(#${gradId})`}
+        stroke={vis.trim}
+        strokeWidth="2.2"
+      />
+      <path
+        d="M60 23.5L89 35.8V59.8C89 79.4 76.4 94.3 60 100.5C43.6 94.3 31 79.4 31 59.8V35.8L60 23.5Z"
+        fill={`url(#${innerGradId})`}
+        stroke={vis.primary}
+        strokeOpacity="0.65"
+        strokeWidth="1.5"
+      />
+
+      {/* Subtle Billiard Cue Crossbars inside Shield */}
+      <path
+        d="M39 81L81 39M81 81L39 39"
+        stroke={vis.primary}
+        strokeOpacity="0.22"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+
+      {/* Center Rank Motif */}
+      {tier === 'Grandmaster' ? (
+        <g>
+          <path
+            d="M39 71L45 45L55 55L60 39L65 55L75 45L81 71H39Z"
+            fill={vis.trim}
+            stroke={vis.primary}
+            strokeWidth="1.5"
+          />
+          <polygon points="60,55 66,62 60,69 54,62" fill="#ef4444" />
+        </g>
+      ) : tier === 'Master' ? (
+        <g>
+          <path
+            d="M41 70L47 47L55.5 56L60 42L64.5 56L73 47L79 70H41Z"
+            fill={vis.trim}
+            stroke={vis.primary}
+            strokeWidth="1.5"
+          />
+          <circle cx="60" cy="63" r="3.5" fill={vis.primary} />
+        </g>
+      ) : tier === 'Diamond' ? (
+        <g>
+          <polygon
+            points="60,37 78,58 60,82 42,58"
+            fill={vis.primary}
+            stroke={vis.trim}
+            strokeWidth="2"
+          />
+          <polygon points="60,44 70,58 60,74 50,58" fill={vis.trim} opacity="0.82" />
+        </g>
+      ) : tier === 'Platinum' ? (
+        <g>
+          <polygon
+            points="60,38 76,58 60,79 44,58"
+            fill={vis.secondary}
+            stroke={vis.trim}
+            strokeWidth="2"
+          />
+          <polygon points="60,46 69,58 60,71 51,58" fill={vis.trim} />
+        </g>
+      ) : (
+        <path
+          d="M60 39L65.8 51.6L79.5 53.3L69.4 62.7L72 76.2L60 69.5L48 76.2L50.6 62.7L40.5 53.3L54.2 51.6L60 39Z"
+          fill={vis.trim}
+          stroke={vis.primary}
+          strokeWidth="1.5"
+        />
+      )}
+    </svg>
+  );
+};
+
 export const RankBadge: React.FC<RankBadgeProps> = ({
   rankPoints = 0,
   size = 'sm',

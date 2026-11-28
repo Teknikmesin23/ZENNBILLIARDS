@@ -29,6 +29,10 @@ import {
   supabase,
   syncSupabaseUserProfile,
 } from '../services/supabase.ts';
+import {
+  extractSupabaseErrorInfo,
+  parseOAuthCallbackError,
+} from '../services/supabaseHelpers.ts';
 
 interface AuthScreenProps {
   language?: Language;
@@ -102,6 +106,35 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   );
 
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const oauthErr = parseOAuthCallbackError(window.location.search, window.location.hash);
+      if (oauthErr) {
+        if (oauthErr.isGoogle403) {
+          setError(
+            isId
+              ? `Google Login 403 (${oauthErr.code}): ${oauthErr.description || 'Akses ditolak.'} Pastikan Callback Google tepat ke https://quvhqhgbxcdrjebniesm.supabase.co/auth/v1/callback, Test Users / status Publish di Google Cloud Console aktif, Client ID/Secret cocok, dan URL preview terdaftar di Supabase Auth Redirect URLs.`
+              : `Google Login 403 (${oauthErr.code}): ${oauthErr.description || 'Access denied.'} Verify Google Cloud Callback URI https://quvhqhgbxcdrjebniesm.supabase.co/auth/v1/callback, OAuth Consent Screen Test Users / In Production status, Client ID/Secret match, and this Preview URL is allowed in Supabase Redirect URLs.`,
+          );
+        } else {
+          setError(
+            getSupabaseAuthErrorMessage(
+              { code: oauthErr.code, message: oauthErr.description },
+              language,
+            ),
+          );
+        }
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('error');
+          url.searchParams.delete('error_code');
+          url.searchParams.delete('error_description');
+          window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+        } catch {
+          // Ignore URL cleanup errors
+        }
+      }
+    }
+
     if (!supabase) return undefined;
     let active = true;
 
@@ -131,18 +164,26 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [completeSupabaseSignIn]);
+  }, [completeSupabaseSignIn, isId, language]);
 
   const handleRetryProfileSync = async () => {
-    const session = pendingSync ? null : await refreshSupabaseSession();
-    const targetUser = pendingSync?.user || session?.user;
-    const targetToken = pendingSync?.accessToken || session?.access_token;
-    if (!targetUser || !targetToken) return;
     audioEngine.unlock();
     audioEngine.playClick();
     setError(null);
     setLoading(true);
     try {
+      const freshSession = await refreshSupabaseSession();
+      const targetUser = freshSession?.user || pendingSync?.user;
+      const targetToken = freshSession?.access_token || pendingSync?.accessToken;
+      if (!targetUser || !targetToken) {
+        setPendingSync(null);
+        setError(
+          isId
+            ? 'Sesi autentikasi berakhir. Silakan masuk ulang terlebih dahulu.'
+            : 'Authentication session expired. Please sign in again.',
+        );
+        return;
+      }
       await completeSupabaseSignIn(targetUser, targetToken, pendingSync?.preferredName);
     } finally {
       setLoading(false);

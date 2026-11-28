@@ -5,6 +5,7 @@ import type {
   PlayerStatsSummary,
   RankDivision,
   RankTier,
+  UserProfile,
 } from './types.ts';
 
 export interface RankStep {
@@ -154,6 +155,188 @@ export function getTierIndex(tier: RankTier): number {
   return TIER_ORDER.indexOf(tier);
 }
 
+export type DivisionProgressState = 'completed' | 'current' | 'locked';
+
+export function getDivisionProgressState(
+  rankPoints: number,
+  step: RankStep,
+): DivisionProgressState {
+  const current = getRankFromPoints(rankPoints);
+  if (step.index < current.index) return 'completed';
+  if (step.index === current.index) return 'current';
+  return 'locked';
+}
+
+export function getNextRankStep(rankPoints: number): RankStep | null {
+  const current = getRankFromPoints(rankPoints);
+  if (current.isMaxRank) return null;
+  return RANK_STEPS[current.index + 1] ?? null;
+}
+
+export function getRankedWinRatePct(stats?: Partial<PlayerStatsSummary> | null): number {
+  const normalized = normalizePlayerStats(stats);
+  if (normalized.ranked.matches <= 0) return 0;
+  return Math.round((normalized.ranked.wins / normalized.ranked.matches) * 100);
+}
+
+export function formatRankTierRange(group: RankTierGroup): string {
+  if (group.maxPoints !== null) {
+    return `${group.minPoints.toLocaleString()} – ${group.maxPoints.toLocaleString()} RP`;
+  }
+  return `${group.minPoints.toLocaleString()}+ RP`;
+}
+
+export interface RankTierReward {
+  tier: RankTier;
+  minPoints: number;
+  coins: number;
+  avatarId: string;
+  frameId: string;
+  titleEn: string;
+  titleId: string;
+  auraColor: string;
+}
+
+export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
+  {
+    tier: 'Silver',
+    minPoints: 0,
+    coins: 500,
+    avatarId: 'avatar_tier_silver',
+    frameId: 'frame_silver_crest',
+    titleEn: 'Syndicate Initiate Crest',
+    titleId: 'Paket Pemula Sindikat',
+    auraColor: '#94a3b8',
+  },
+  {
+    tier: 'Gold',
+    minPoints: 300,
+    coins: 1500,
+    avatarId: 'avatar_tier_gold',
+    frameId: 'frame_royal_gold',
+    titleEn: 'Capo Sovereign Vault',
+    titleId: 'Brankas Capo Sovereign',
+    auraColor: '#fbbf24',
+  },
+  {
+    tier: 'Platinum',
+    minPoints: 900,
+    coins: 3500,
+    avatarId: 'avatar_tier_platinum',
+    frameId: 'frame_platinum_prism',
+    titleEn: 'High-Roller Prism Pack',
+    titleId: 'Paket Prisma High-Roller',
+    auraColor: '#38bdf8',
+  },
+  {
+    tier: 'Diamond',
+    minPoints: 1900,
+    coins: 7000,
+    avatarId: 'avatar_tier_diamond',
+    frameId: 'frame_diamond_halo',
+    titleEn: 'Consigliere Halo Regalia',
+    titleId: 'Regalia Consigliere Halo',
+    auraColor: '#60a5fa',
+  },
+  {
+    tier: 'Master',
+    minPoints: 3150,
+    coins: 15000,
+    avatarId: 'avatar_tier_master',
+    frameId: 'frame_master_sovereign',
+    titleEn: 'Underboss Crimson Regalia',
+    titleId: 'Regalia Crimson Underboss',
+    auraColor: '#f87171',
+  },
+  {
+    tier: 'Grandmaster',
+    minPoints: 6200,
+    coins: 35000,
+    avatarId: 'avatar_tier_grandmaster',
+    frameId: 'frame_grandmaster_imperial',
+    titleEn: 'Imperial Don Supreme Vault',
+    titleId: 'Mahkota Agung Don Imperial',
+    auraColor: '#fde047',
+  },
+] as const;
+
+export function getRankTierReward(tier: RankTier): RankTierReward {
+  return RANK_TIER_REWARDS.find((r) => r.tier === tier) ?? RANK_TIER_REWARDS[0];
+}
+
+export function normalizeClaimedTierRewards(raw: unknown): RankTier[] {
+  if (!Array.isArray(raw)) return [];
+  const valid = new Set<RankTier>(TIER_ORDER);
+  const out: RankTier[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string' && valid.has(item as RankTier) && !out.includes(item as RankTier)) {
+      out.push(item as RankTier);
+    }
+  }
+  return out;
+}
+
+export type TierRewardStatus = 'locked' | 'claimable' | 'claimed';
+
+export function isTierRewardEligible(highestRankPoints: number, tier: RankTier): boolean {
+  const reward = getRankTierReward(tier);
+  return sanitizeRankPoints(highestRankPoints) >= reward.minPoints;
+}
+
+export function getTierRewardStatus(
+  profile: Pick<UserProfile, 'rankPoints' | 'highestRankPoints' | 'claimedTierRewards'> | undefined,
+  tier: RankTier,
+): TierRewardStatus {
+  const claimed = normalizeClaimedTierRewards(profile?.claimedTierRewards);
+  if (claimed.includes(tier)) return 'claimed';
+  const peak = Math.max(
+    sanitizeRankPoints(profile?.rankPoints ?? 0),
+    sanitizeRankPoints(profile?.highestRankPoints ?? 0),
+  );
+  return isTierRewardEligible(peak, tier) ? 'claimable' : 'locked';
+}
+
+export function getClaimableTierRewardsCount(
+  profile: Pick<UserProfile, 'rankPoints' | 'highestRankPoints' | 'claimedTierRewards'> | undefined,
+): number {
+  if (!profile) return 0;
+  return RANK_TIER_REWARDS.filter((r) => getTierRewardStatus(profile, r.tier) === 'claimable').length;
+}
+
+export function applyClaimTierReward(
+  profile: UserProfile,
+  tier: RankTier,
+):
+  | { ok: true; reward: RankTierReward; profile: UserProfile }
+  | { ok: false; error: string } {
+  const status = getTierRewardStatus(profile, tier);
+  if (status === 'claimed') {
+    return { ok: false, error: 'Tier reward already claimed' };
+  }
+  if (status === 'locked') {
+    return { ok: false, error: 'Rank tier not reached yet' };
+  }
+  const reward = getRankTierReward(tier);
+  const owned = Array.from(
+    new Set([...(profile.ownedItems || []), reward.avatarId, reward.frameId]),
+  );
+  const claimed = Array.from(
+    new Set([...normalizeClaimedTierRewards(profile.claimedTierRewards), tier]),
+  );
+
+  return {
+    ok: true,
+    reward,
+    profile: {
+      ...profile,
+      coins: Math.max(0, profile.coins + reward.coins),
+      ownedItems: owned,
+      claimedTierRewards: claimed,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
 /**
  * Ranked matchmaking searches within the player's own tier initially,
  * then widens cleanly to adjacent tiers as wait time increases.
@@ -255,8 +438,8 @@ export function getBotConfigForRank(playerRankPoints: number): RankedBotProfile 
       return {
         uid: 'ranked_bot_grandmaster_max',
         username: 'Zenn Bot · Grandmaster MAX',
-        avatar: 'avatar_master',
-        frame: 'frame_master_sovereign',
+        avatar: 'avatar_tier_grandmaster',
+        frame: 'frame_grandmaster_imperial',
         level: 75,
         rating: 2800,
         rankPoints: rank.minPoints,

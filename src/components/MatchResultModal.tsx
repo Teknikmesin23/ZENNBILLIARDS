@@ -109,73 +109,71 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
   const safeDurationSec = Number.isFinite(result.durationSec) ? Math.max(0, result.durationSec) : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         data-testid="match-result-modal"
         aria-label={t(language, 'matchComplete')}
-        className="w-full max-w-lg liquid-metal-border glass-panel mafia-texture-surface rounded-3xl p-5 sm:p-6 shadow-2xl space-y-4 text-[#f4f1ea]"
+        className="w-full max-w-lg zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
-        <div className="text-center space-y-1.5">
-          <div
-            className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl neu-inset border mb-1 ${
-              showCongrats ? 'border-amber-400/40 text-amber-300' : 'border-white/15 text-zinc-300'
-            }`}
-          >
-            <Trophy className="w-6 h-6" />
+        <div className="zenn-modal-body px-5 sm:px-6 py-5 space-y-4">
+          <div className="text-center space-y-1.5">
+            <div
+              className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl neu-inset border mb-1 ${
+                showCongrats ? 'border-amber-400/40 text-amber-300' : 'border-white/15 text-zinc-300'
+              }`}
+            >
+              <Trophy className="w-6 h-6" />
+            </div>
+            <div
+              data-testid="match-result-heading"
+              className={`text-xs font-extrabold uppercase tracking-wider ${
+                showCongrats ? 'text-amber-300' : 'text-zinc-400'
+              }`}
+            >
+              {showCongrats ? t(language, 'congratulations') : t(language, 'matchComplete')}
+            </div>
+            <h2 className="font-display text-2xl sm:text-3xl font-black text-[#f4f1ea]">
+              {winnerName} {isId ? 'Menang' : 'Wins'}
+            </h2>
+            <p className="text-xs sm:text-sm font-medium text-[#a69a87]">
+              {youWon ? t(language, 'youWon') : result.winReason || t(language, 'youLost')}
+            </p>
           </div>
-          <div
-            data-testid="match-result-heading"
-            className={`text-xs font-extrabold uppercase tracking-wider ${
-              showCongrats ? 'text-amber-300' : 'text-zinc-400'
-            }`}
-          >
-            {showCongrats ? t(language, 'congratulations') : t(language, 'matchComplete')}
-          </div>
-          <h2 className="font-display text-2xl sm:text-3xl font-black text-[#f4f1ea]">
-            {winnerName} {isId ? 'Menang' : 'Wins'}
-          </h2>
-          <p className="text-xs sm:text-sm font-medium text-[#a69a87]">
-            {youWon ? t(language, 'youWon') : result.winReason || t(language, 'youLost')}
-          </p>
-        </div>
 
-        {/* Ranked RP summary when finishing an online Ranked match */}
-        {result.isRanked && typeof result.newRankPoints === 'number' && (
-          <div className="p-3 rounded-2xl neu-inset border border-amber-400/35 flex items-center justify-between gap-3">
-            <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
-            <div className="text-right font-mono-tabular">
-              <div className="text-[10px] uppercase tracking-wider text-[#a69a87] font-bold">
-                {t(language, 'rankDeltaLabel')}
-              </div>
-              <div
-                className={`text-sm font-black ${
-                  rankDelta >= 0 ? 'text-amber-300' : 'text-red-400'
-                }`}
-              >
-                {rankDelta >= 0 ? `+${rankDelta}` : `${rankDelta}`} RP
+          {/* Ranked RP summary when finishing an online Ranked match */}
+          {result.isRanked && typeof result.newRankPoints === 'number' && (
+            <div className="p-3 rounded-2xl neu-inset border border-amber-400/35 flex items-center justify-between gap-3">
+              <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
+              <div className="text-right font-mono-tabular">
+                <div className="text-[10px] uppercase tracking-wider text-[#a69a87] font-bold">
+                  {t(language, 'rankDeltaLabel')}
+                </div>
+                <div
+                  className={`text-sm font-black ${
+                    rankDelta >= 0 ? 'text-amber-300' : 'text-red-400'
+                  }`}
+                >
+                  {rankDelta >= 0 ? `+${rankDelta}` : `${rankDelta}`} RP
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Players / Teams Comparison */}
-        <div className="grid grid-cols-2 gap-3">
-          {[
-            { slot: 'A' as const, data: safePlayerA, partner: result.playerA2, teamName: t(language, 'teamAlpha') },
-            { slot: 'B' as const, data: safePlayerB, partner: result.playerB2, teamName: t(language, 'teamBravo') },
-          ].map(({ slot, data, partner, teamName }) => {
-            const isWin = result.winnerSlot === slot;
-            return (
-              <div
-                key={slot}
-                className={`p-3.5 rounded-2xl border text-center space-y-2 ${
-                  isWin
-                    ? 'neu-surface border-amber-400/55 shadow-sm'
-                    : 'neu-inset border-white/10'
-                }`}
-              >
+          {/* Players / Teams Comparison */}
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { slot: 'A' as const, data: safePlayerA, partner: result.playerA2, teamName: t(language, 'teamAlpha') },
+              { slot: 'B' as const, data: safePlayerB, partner: result.playerB2, teamName: t(language, 'teamBravo') },
+            ].map(({ slot, data, partner, teamName }) => {
+              const isWin = result.winnerSlot === slot;
+              return (
+                <div
+                  key={slot}
+                  data-selected={isWin ? 'true' : 'false'}
+                  className="zenn-option-card p-3.5 text-center space-y-2"
+                >
                 <div className={`text-[10px] font-extrabold uppercase tracking-wider ${isWin ? 'text-amber-300' : 'text-[#a69a87]'}`}>
                   {is2v2
                     ? `${teamName} · ${isWin ? (isId ? 'Juara' : 'Winners') : isId ? 'Penantang' : 'Challengers'}`
@@ -284,9 +282,10 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
             {t(language, 'rematchExpired')}
           </div>
         )}
+        </div>
 
-        {/* Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+        {/* Docked Sticky Action Buttons */}
+        <div className="px-5 sm:px-6 py-3.5 border-t border-white/10 bg-black/35 shrink-0 flex flex-wrap items-center gap-2.5">
           <div className="flex-1 min-w-[160px]">
             {result.isRanked && onFindRankedMatch ? (
               <LiquidMetalButton

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { AVATAR_ASSETS, SHOP_CATALOG } from '../game/constants.ts';
+import { isTierAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
 
 interface PlayerAvatarProps {
   avatarId: string;
@@ -18,6 +19,7 @@ const FRAME_STYLES: Record<
     outerShadow: string;
     badgeBg?: string;
     badgeSymbol?: string;
+    animClass?: string;
   }
 > = {
   frame_bronze: {
@@ -25,38 +27,49 @@ const FRAME_STYLES: Record<
     outerShadow: '0 0 0 1px rgba(120, 53, 15, 0.35)',
   },
   frame_silver_crest: {
-    ringBg: 'linear-gradient(135deg, #e2e8f0 0%, #93c5fd 50%, #475569 100%)',
-    outerShadow: '0 0 0 1px rgba(30, 58, 138, 0.3)',
+    ringBg: 'linear-gradient(135deg, #f8fafc 0%, #93c5fd 50%, #475569 100%)',
+    outerShadow: '0 0 8px rgba(148, 163, 184, 0.45)',
+    badgeBg: '#e2e8f0',
+    badgeSymbol: '✦',
   },
   frame_royal_gold: {
-    ringBg: 'linear-gradient(135deg, #2563eb 0%, #facc15 50%, #1e3a8a 100%)',
-    outerShadow: '0 2px 10px rgba(37, 99, 235, 0.35)',
+    ringBg: 'linear-gradient(135deg, #fef08a 0%, #f59e0b 52%, #78350f 100%)',
+    outerShadow: '0 0 12px rgba(245, 158, 11, 0.5)',
     badgeBg: '#facc15',
     badgeSymbol: '★',
   },
   frame_platinum_prism: {
-    ringBg: 'linear-gradient(135deg, #38bdf8 0%, #f8fafc 45%, #0284c7 100%)',
-    outerShadow: '0 2px 10px rgba(2, 132, 199, 0.35)',
-    badgeBg: '#38bdf8',
+    ringBg: 'linear-gradient(135deg, #ffffff 0%, #38bdf8 48%, #0369a1 100%)',
+    outerShadow: '0 0 14px rgba(56, 189, 248, 0.55)',
+    badgeBg: '#7dd3fc',
     badgeSymbol: '◆',
   },
   frame_diamond_halo: {
     ringBg: 'linear-gradient(135deg, #e0f2fe 0%, #3b82f6 50%, #1e3a8a 100%)',
-    outerShadow: '0 2px 12px rgba(37, 99, 235, 0.45)',
-    badgeBg: '#e0f2fe',
-    badgeSymbol: '✦',
+    outerShadow: '0 0 16px rgba(59, 130, 246, 0.65)',
+    badgeBg: '#bae6fd',
+    badgeSymbol: '❖',
+    animClass: 'animate-tier-glow-diamond',
   },
   frame_obsidian: {
     ringBg: 'linear-gradient(135deg, #dc2626 0%, #fbbf24 50%, #7f1d1d 100%)',
-    outerShadow: '0 2px 12px rgba(220, 38, 38, 0.4)',
+    outerShadow: '0 2px 12px rgba(220, 38, 38, 0.45)',
     badgeBg: '#dc2626',
     badgeSymbol: '♦',
   },
   frame_master_sovereign: {
-    ringBg: 'linear-gradient(135deg, #fde047 0%, #dc2626 50%, #78350f 100%)',
-    outerShadow: '0 2px 14px rgba(185, 28, 28, 0.5)',
+    ringBg: 'linear-gradient(135deg, #fde047 0%, #ef4444 50%, #7f1d1d 100%)',
+    outerShadow: '0 0 18px rgba(239, 68, 68, 0.65)',
     badgeBg: '#fde047',
     badgeSymbol: '♛',
+    animClass: 'animate-tier-glow-master',
+  },
+  frame_grandmaster_imperial: {
+    ringBg: 'conic-gradient(from 0deg, #fef08a 0deg, #f59e0b 75deg, #dc2626 165deg, #ffffff 235deg, #fbbf24 310deg, #fef08a 360deg)',
+    outerShadow: '0 0 20px rgba(250, 204, 21, 0.72), 0 0 8px rgba(239, 68, 68, 0.5)',
+    badgeBg: '#fef08a',
+    badgeSymbol: '♔',
+    animClass: 'animate-tier-glow-gm',
   },
 };
 
@@ -71,6 +84,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   const [imgError, setImgError] = useState(false);
 
   const hasValidCustom = Boolean(customAvatarUrl && isValidCustomAvatarUrl(customAvatarUrl));
+  const useTierSvg = !hasValidCustom && isTierAvatarId(avatarId);
   const src = hasValidCustom ? customAvatarUrl : AVATAR_ASSETS[avatarId] || AVATAR_ASSETS.avatar_ace;
 
   useEffect(() => {
@@ -103,14 +117,16 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
     <div className="relative inline-flex shrink-0">
       {/* Outer decorative frame ring wraps cleanly OUTSIDE the portrait so the center/face is never covered */}
       <div
-        className={`${dims} rounded-full flex items-center justify-center shrink-0`}
+        className={`${dims} ${frameStyle.animClass || ''} rounded-full flex items-center justify-center shrink-0`}
         style={{
           background: frameStyle.ringBg,
           boxShadow: frameStyle.outerShadow,
         }}
       >
         <div className="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0e1015] font-bold text-amber-200 ring-1 ring-white/25">
-          {!imgError && src ? (
+          {useTierSvg ? (
+            <TierAvatarArtwork avatarId={avatarId} className="w-full h-full" />
+          ) : !imgError && src ? (
             <img
               src={src}
               alt={username}
@@ -127,7 +143,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
       {frameStyle.badgeSymbol && (
         <span
           aria-hidden="true"
-          className={`absolute ${emblemSize} rounded-full border border-slate-900/30 flex items-center justify-center font-black shadow-sm pointer-events-none select-none`}
+          className={`absolute ${emblemSize} rounded-full border border-slate-900/40 flex items-center justify-center font-black shadow-sm pointer-events-none select-none`}
           style={{
             backgroundColor: frameStyle.badgeBg || '#facc15',
             color: frameId === 'frame_obsidian' ? '#fef08a' : '#0f172a',

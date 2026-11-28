@@ -227,7 +227,7 @@ export function LiquidMetalButton({
   return (
     <div
       ref={containerRef}
-      className={`relative ${fullWidth ? "w-full block" : "inline-block"} ${disabled ? "opacity-50 pointer-events-none" : ""} ${className}`}
+      className={`relative rounded-full overflow-hidden ${fullWidth ? "w-full block" : "inline-block"} ${disabled ? "opacity-50 pointer-events-none" : ""} ${className}`}
     >
       <div
         style={{
@@ -241,10 +241,12 @@ export function LiquidMetalButton({
             position: "relative",
             width: fullWidth ? "100%" : `${dimensions.width}px`,
             height: `${dimensions.height}px`,
+            borderRadius: "9999px",
+            overflow: "hidden",
             transformStyle: "preserve-3d",
             transition:
-              "all 0.8s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.4s ease, height 0.4s ease",
-            transform: "none",
+              "transform 180ms cubic-bezier(0.16, 1, 0.3, 1), width 220ms ease, height 220ms ease",
+            transform: isPressed ? "scale(0.985)" : "scale(1)",
           }}
         >
           {/* Foreground Text / Icon Layer */}
@@ -259,10 +261,9 @@ export function LiquidMetalButton({
               alignItems: "center",
               justifyContent: "center",
               gap: "8px",
-              padding: "0 16px",
+              padding: "0 18px",
               transformStyle: "preserve-3d",
-              transition:
-                "all 0.8s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.4s ease, height 0.4s ease, gap 0.4s ease",
+              transition: "transform 180ms cubic-bezier(0.16, 1, 0.3, 1)",
               transform: "translateZ(20px)",
               zIndex: 30,
               pointerEvents: "none",
@@ -273,9 +274,9 @@ export function LiquidMetalButton({
                 <Sparkles
                   size={16}
                   style={{
-                    color: isHovered ? "#ffffff" : "#d4d4d8",
+                    color: isHovered ? "#ffffff" : "#f4e8ce",
                     filter: "drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.7))",
-                    transition: "all 0.3s ease",
+                    transition: "color 180ms ease",
                   }}
                 />
               )
@@ -286,8 +287,9 @@ export function LiquidMetalButton({
                   <span
                     className="shrink-0 flex items-center"
                     style={{
-                      color: isHovered ? "#ffffff" : "#e4e4e7",
+                      color: isHovered ? "#ffffff" : "#f5d38a",
                       filter: "drop-shadow(0px 1px 2px rgba(0, 0, 0, 0.7))",
+                      transition: "color 180ms ease",
                     }}
                   >
                     {icon}
@@ -296,11 +298,11 @@ export function LiquidMetalButton({
                 <span
                   style={{
                     fontSize: "13px",
-                    color: isHovered ? "#ffffff" : "#e4e4e7",
+                    color: isHovered ? "#ffffff" : "#f4f1ea",
                     fontWeight: 700,
                     letterSpacing: "0.02em",
-                    textShadow: "0px 1px 2px rgba(0, 0, 0, 0.8)",
-                    transition: "color 0.2s ease",
+                    textShadow: "0px 1px 2px rgba(0, 0, 0, 0.85)",
+                    transition: "color 180ms ease",
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -316,78 +318,57 @@ export function LiquidMetalButton({
           <div
             style={{
               position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
-              height: `${dimensions.height}px`,
+              inset: 0,
               transformStyle: "preserve-3d",
-              transition:
-                "all 0.8s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.4s ease, height 0.4s ease",
-              transform: `translateZ(10px) ${isPressed ? "translateY(1px) scale(0.985)" : "translateY(0) scale(1)"}`,
+              transform: "translateZ(10px)",
               zIndex: 20,
-              padding: "2px",
+              padding: "1.5px",
             }}
           >
             <div
               style={{
                 width: "100%",
                 height: "100%",
-                borderRadius: "100px",
+                borderRadius: "9999px",
                 background: isHovered
-                  ? "linear-gradient(180deg, #1f2128 0%, #0d0e12 100%)"
-                  : "linear-gradient(180deg, #181a20 0%, #090a0d 100%)",
+                  ? "linear-gradient(180deg, #212430 0%, #0e1017 100%)"
+                  : "linear-gradient(180deg, #181a22 0%, #090a0f 100%)",
                 boxShadow: isPressed
-                  ? "inset 0px 2px 4px rgba(0, 0, 0, 0.6), inset 0px 1px 2px rgba(0, 0, 0, 0.45)"
-                  : "inset 0px 1px 0px rgba(255, 255, 255, 0.08)",
-                transition:
-                  "background 0.2s ease, box-shadow 0.15s cubic-bezier(0.4, 0, 0.2, 1)",
+                  ? "inset 0px 2px 6px rgba(0, 0, 0, 0.8), inset 0px 1px 2px rgba(0, 0, 0, 0.55)"
+                  : "inset 0px 1px 0px rgba(255, 255, 255, 0.1), inset 0px -1px 2px rgba(0, 0, 0, 0.6)",
+                transition: "background 180ms ease, box-shadow 180ms ease",
               }}
             />
           </div>
 
-          {/* Animated Liquid Metal Border Shader Layer */}
+          {/* Smooth Luxury Gold-Titanium Border Shader Layer */}
           <div
             style={{
               position: "absolute",
-              top: 0,
-              left: 0,
-              width: "100%",
-              height: `${dimensions.height}px`,
-              transformStyle: "preserve-3d",
-              transition:
-                "all 0.8s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.4s ease, height 0.4s ease",
-              transform: `translateZ(0px) ${isPressed ? "translateY(1px) scale(0.985)" : "translateY(0) scale(1)"}`,
+              inset: 0,
+              borderRadius: "9999px",
+              overflow: "hidden",
               zIndex: 10,
+              background: isHovered
+                ? "linear-gradient(135deg, #52525b 0%, #f5d38a 26%, #d4d4d8 52%, #71717a 78%, #27272a 100%)"
+                : "linear-gradient(135deg, #3f3f46 0%, #e8c782 28%, #a1a1aa 54%, #52525b 80%, #18181b 100%)",
+              boxShadow: isHovered
+                ? "0px 8px 22px rgba(0, 0, 0, 0.62)"
+                : "0px 5px 14px rgba(0, 0, 0, 0.48)",
+              transition: "background 200ms ease, box-shadow 200ms ease",
             }}
           >
             <div
+              ref={shaderRef}
+              className="shader-container-exploded"
               style={{
-                height: `${dimensions.height}px`,
-                width: "100%",
-                borderRadius: "100px",
-                boxShadow: isPressed
-                  ? "0px 0px 0px 1px rgba(255, 255, 255, 0.15), 0px 2px 4px rgba(0, 0, 0, 0.65)"
-                  : isHovered
-                    ? "0px 0px 0px 1px rgba(255, 255, 255, 0.22), 0px 10px 24px rgba(0, 0, 0, 0.55)"
-                    : "0px 0px 0px 1px rgba(255, 255, 255, 0.14), 0px 6px 16px rgba(0, 0, 0, 0.48)",
-                transition: "box-shadow 0.2s ease",
-                background:
-                  "linear-gradient(125deg, #27272a 0%, #71717a 24%, #e4e4e7 48%, #52525b 72%, #18181b 100%)",
+                borderRadius: "9999px",
                 overflow: "hidden",
+                position: "relative",
+                width: "100%",
+                height: `${dimensions.shaderHeight}px`,
               }}
-            >
-              <div
-                ref={shaderRef}
-                className="shader-container-exploded"
-                style={{
-                  borderRadius: "100px",
-                  overflow: "hidden",
-                  position: "relative",
-                  width: "100%",
-                  height: `${dimensions.shaderHeight}px`,
-                }}
-              />
-            </div>
+            />
           </div>
 
           {/* Interactive Hit Layer */}
@@ -402,21 +383,18 @@ export function LiquidMetalButton({
             onMouseLeave={handleMouseLeave}
             onMouseDown={() => !disabled && setIsPressed(true)}
             onMouseUp={() => setIsPressed(false)}
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/80"
             style={{
               position: "absolute",
-              top: 0,
-              left: 0,
+              inset: 0,
               width: "100%",
               height: `${dimensions.height}px`,
               background: "transparent",
               border: "none",
               cursor: disabled ? "not-allowed" : "pointer",
-              outline: "none",
               zIndex: 40,
-              transformStyle: "preserve-3d",
-              transform: "translateZ(25px)",
               overflow: "hidden",
-              borderRadius: "100px",
+              borderRadius: "9999px",
             }}
             aria-label={ariaLabel || label}
           >
@@ -431,7 +409,7 @@ export function LiquidMetalButton({
                   height: "20px",
                   borderRadius: "50%",
                   background:
-                    "radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0) 70%)",
+                    "radial-gradient(circle, rgba(255, 255, 255, 0.36) 0%, rgba(255, 255, 255, 0) 70%)",
                   pointerEvents: "none",
                   animation: "ripple-animation 0.6s ease-out",
                 }}

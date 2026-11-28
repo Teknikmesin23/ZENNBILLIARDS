@@ -10,15 +10,28 @@ import {
   sortPlayersByProximity,
 } from './location.ts';
 
-test('isRealRegisteredPlayer rejects guests, local guests, bots, and fake guest usernames', () => {
+test('isRealRegisteredPlayer rejects guests, local guests, bots, QA/tester accounts, and fake guest usernames', () => {
   assert.equal(isRealRegisteredPlayer({ uid: 'guest_1234abcd', authProvider: 'guest', username: 'Guest_2324' }), false);
   assert.equal(isRealRegisteredPlayer({ uid: 'local_guest_9999', username: 'Guest_9999' }), false);
   assert.equal(isRealRegisteredPlayer({ uid: 'bot_ranked_silver_i', isBot: true, username: 'Zenn Bot · Silver I' }), false);
   assert.equal(isRealRegisteredPlayer({ uid: 'ranked_bot_gold_ii', username: 'Zenn Bot · Gold II' }), false);
   assert.equal(isRealRegisteredPlayer({ uid: 'firebaseUid123', username: 'Guest_2601' }), false);
 
+  // Explicit QA / tester / bot usernames rejected even if authProvider is 'email'
+  assert.equal(isRealRegisteredPlayer({ uid: '631368661', authProvider: 'email', username: 'TestPlayer' }), false);
+  assert.equal(isRealRegisteredPlayer({ uid: '182236812', authProvider: 'email', username: 'ZennTester' }), false);
+  assert.equal(isRealRegisteredPlayer({ uid: '029977782', authProvider: 'email', username: 'ZennTester2' }), false);
+  assert.equal(isRealRegisteredPlayer({ uid: 'u_test_1', authProvider: 'email', username: 'test_user' }), false);
+  assert.equal(isRealRegisteredPlayer({ uid: 'u_qa_1', authProvider: 'email', username: 'qa_bot' }), false);
+  assert.equal(isRealRegisteredPlayer({ uid: 'u_guest_1', authProvider: 'email', username: 'Guest_9911' }), false);
+
+  // Legitimate real human accounts
   assert.equal(isRealRegisteredPlayer({ uid: 'abcUserGoogle', authProvider: 'google', username: 'Giga Alfais' }), true);
   assert.equal(isRealRegisteredPlayer({ uid: 'abcUserEmail', authProvider: 'email', username: 'Daffa Zain' }), true);
+  assert.equal(isRealRegisteredPlayer({ uid: '424070591', authProvider: 'email', username: 'SKYLINE PROJECT' }), true);
+  assert.equal(isRealRegisteredPlayer({ uid: '399403679', authProvider: 'email', username: 'ZENN BILLIARD' }), true);
+  assert.equal(isRealRegisteredPlayer({ uid: 'u_fast', authProvider: 'email', username: 'FastestCue' }), true);
+  assert.equal(isRealRegisteredPlayer({ uid: 'u_contestant', authProvider: 'email', username: 'Contestant01' }), true);
   assert.equal(isRealRegisteredPlayer({ uid: 'legacyRealUid', username: 'Raka Billiard' }), true);
 });
 

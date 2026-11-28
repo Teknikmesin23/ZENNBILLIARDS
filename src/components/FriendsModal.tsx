@@ -242,29 +242,29 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   const friendUids = new Set(friends.map((f) => f.player.uid));
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t(language, 'friends')}
-        className="w-full max-w-2xl max-h-[90vh] liquid-metal-border glass-panel mafia-texture-surface rounded-3xl shadow-2xl flex flex-col overflow-hidden text-zinc-100"
+        className="w-full max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Header */}
         <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
-          <div>
-            <h2 className="font-display text-xl font-black text-zinc-50">
+          <div className="min-w-0">
+            <h2 className="font-display text-xl font-black text-zinc-50 truncate">
               {isId ? 'Teman & Pemain Terdekat' : 'Friends & Nearby Players'}
             </h2>
             <p className="text-[11px] text-[#a69a87] mt-0.5 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span>{t(language, 'realPlayersOnlyNote')}</span>
+              <span className="truncate">{t(language, 'realPlayersOnlyNote')}</span>
             </p>
           </div>
           <button
             type="button"
             aria-label={isId ? 'Tutup Teman' : 'Close Friends'}
             onClick={onClose}
-            className="w-9 h-9 rounded-full neu-inset text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
+            className="w-9 h-9 rounded-full neu-inset text-zinc-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -328,7 +328,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-3 space-y-5">
+        <div className="zenn-modal-body px-5 sm:px-6 py-3 space-y-5">
           {/* Friend List & Requests */}
           <div className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
@@ -347,7 +347,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                 {friends.map((entry) => (
                   <div
                     key={entry.friendshipId}
-                    className="flex items-center justify-between p-3 rounded-2xl neu-inset"
+                    className="zenn-option-card flex items-center justify-between p-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <PlayerAvatar
@@ -495,7 +495,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                     <div
                       key={player.uid}
                       data-testid={`recommended-player-${player.uid}`}
-                      className="flex items-center justify-between gap-2 p-3 rounded-2xl neu-inset"
+                      className="zenn-option-card flex items-center justify-between gap-2 p-3"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <PlayerAvatar

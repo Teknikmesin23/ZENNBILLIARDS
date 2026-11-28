@@ -8,8 +8,8 @@ import {
   sanitizePlayerLocation,
 } from '../game/location.ts';
 import { generateRandomPlayerId, stripPlayerId } from '../game/playerId.ts';
-import { normalizePlayerStats } from '../game/rank.ts';
-import type { GameVariant, PlayerLocation, UserProfile, UserSettings } from '../game/types.ts';
+import { applyClaimTierReward, applyCompletedMatchToStats, type RankTierReward } from '../game/rank.ts';
+import type { GameVariant, PlayerLocation, RankTier, UserProfile, UserSettings } from '../game/types.ts';
 import type { Language } from './i18n.ts';
 import {
   extractSupabaseErrorInfo,
@@ -136,6 +136,34 @@ export async function testSupabaseConnection(): Promise<boolean> {
   }
 
   try {
+    const session = cachedSession ?? (await refreshSupabaseSession());
+    if (!session?.user) {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/settings`, {
+        method: 'GET',
+        headers: {
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+        },
+      });
+      if (!res.ok) {
+        lastSupabaseDiagnostic = {
+          ok: false,
+          configured: true,
+          url: SUPABASE_URL,
+          code: `http_${res.status}`,
+          message: `Supabase Auth returned HTTP ${res.status}`,
+          reason: res.status === 401 || res.status === 403 ? 'auth_disabled' : 'offline',
+        };
+        return false;
+      }
+      lastSupabaseDiagnostic = {
+        ok: true,
+        configured: true,
+        url: SUPABASE_URL,
+        reason: 'ok',
+      };
+      return true;
+    }
+
     const { error } = await supabase.from('profiles').select('user_id').limit(1);
     if (error) {
       const info = extractSupabaseErrorInfo(error);
@@ -255,6 +283,15 @@ export async function syncSupabaseUserProfile(
     }
 
     const walletCoins = await fetchWalletCoins(user.id);
+    if (walletCoins === undefined) {
+      try {
+        await supabase
+          .from('player_wallets')
+          .upsert({ user_id: user.id, coins: 5000 }, { onConflict: 'user_id', ignoreDuplicates: true });
+      } catch {
+        // Non-fatal if server trigger or RLS already handles wallet initialization
+      }
+    }
 
     if (existingRow) {
       const currentDisplayName = String(existingRow.display_name || '').trim();
@@ -555,6 +592,9 @@ export async function purchaseShopItemViaSupabase(
   if (!item) return { ok: false, error: 'Item not found' };
 
   const owned = new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(base.ownedItems || [])]);
+  if (!owned.has(item.id) && item.unlockTier) {
+    return { ok: false, error: 'Unlock via Ranked Tier Rewards' };
+  }
   let coinCost = 0;
   if (!owned.has(item.id) && item.price > 0) {
     if (base.coins < item.price) {
@@ -608,7 +648,7 @@ export async function equipShopItemViaSupabase(
   if (!item) return { ok: false, error: 'Item not found' };
 
   const owned = new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(base.ownedItems || [])]);
-  if (!owned.has(item.id) && item.price > 0) {
+  if (!owned.has(item.id) && (item.price > 0 || item.unlockTier)) {
     return { ok: false, error: 'Item not owned yet' };
   }
   owned.add(item.id);
@@ -640,6 +680,29 @@ export async function equipShopItemViaSupabase(
   };
 }
 
+export async function claimTierRewardViaSupabase(
+  tier: RankTier,
+  currentProfile?: UserProfile,
+): Promise<
+  | { ok: true; reward: RankTierReward; profile: UserProfile }
+  | { ok: false; error: string }
+> {
+  const base = await resolveCurrentProfileSnapshot(currentProfile);
+  if (!base) return { ok: false, error: 'Not signed in' };
+
+  const claimed = applyClaimTierReward(base, tier);
+  if (!claimed.ok) return claimed;
+
+  const prevExtras = loadLocalSupabaseExtras(base.uid);
+  saveLocalSupabaseExtras(base.uid, {
+    coinDelta: (prevExtras.coinDelta || 0) + claimed.reward.coins,
+    ownedItems: claimed.profile.ownedItems,
+    claimedTierRewards: claimed.profile.claimedTierRewards,
+  });
+
+  return claimed;
+}
+
 export async function recordQuickAiMatchViaSupabase(params: {
   matchId: string;
   won: boolean;
@@ -668,20 +731,12 @@ export async function recordQuickAiMatchViaSupabase(params: {
   const prevExtras = loadLocalSupabaseExtras(base.uid);
   const nextXp = base.xp + xpEarned;
   const nextLevel = Math.max(1, 1 + Math.floor(nextXp / 150));
-  const stats = normalizePlayerStats(base.stats);
-
-  stats.matches += 1;
-  stats.wins += params.won ? 1 : 0;
-  stats.losses += params.won ? 0 : 1;
-  stats.botMatches += 1;
-  stats.botWins += params.won ? 1 : 0;
-  if (params.gameVariant === '9ball') {
-    stats.nineBallMatches += 1;
-    stats.nineBallWins += params.won ? 1 : 0;
-  } else {
-    stats.eightBallMatches += 1;
-    stats.eightBallWins += params.won ? 1 : 0;
-  }
+  const stats = applyCompletedMatchToStats(base.stats, {
+    variant: params.gameVariant,
+    isRanked: false,
+    isBotOpponent: true,
+    won: params.won,
+  });
 
   const netCoinDelta = (prevExtras.coinDelta || 0) + coinsEarned - (params.won ? 0 : Math.min(base.coins, params.entryFee));
   const nextCoins = Math.max(0, base.coins + coinsEarned - (params.won ? 0 : Math.min(base.coins, params.entryFee)));
@@ -772,6 +827,8 @@ export interface SupabaseMatchHistoryEntry {
   coinsEarned: number;
   ratingDelta: number;
   createdAt: string;
+  gameMode?: string;
+  ballMode?: string;
 }
 
 export async function fetchSupabaseLeaderboard(
@@ -863,6 +920,8 @@ export async function fetchSupabaseMatchHistory(
         coinsEarned: 0,
         ratingDelta: Number(d.rank_points_change || 0),
         createdAt: String(d.finished_at || ''),
+        gameMode: d.game_mode ? String(d.game_mode) : undefined,
+        ballMode: d.ball_mode ? String(d.ball_mode) : undefined,
       };
     });
   } catch {
@@ -919,6 +978,21 @@ export function getSupabaseAuthErrorMessage(error: unknown, lang: Language): str
       ? 'Login Google belum diaktifkan pada proyek Supabase Auth Anda.'
       : 'Google sign-in provider is not enabled in your Supabase Auth settings yet.';
   }
+  if (
+    combined.includes('403') ||
+    combined.includes('access_denied') ||
+    combined.includes('org_internal') ||
+    combined.includes('unable to exchange external code')
+  ) {
+    return lang === 'id'
+      ? 'Google Login ditolak (403). Periksa Google Cloud Console (Test Users / Publish App & Redirect URI https://quvhqhgbxcdrjebniesm.supabase.co/auth/v1/callback), Client ID/Secret di Supabase, serta URL Preview di Supabase Auth Redirect URLs.'
+      : 'Google Login blocked (403). Verify Google OAuth Consent Screen (Test Users / In Production), Redirect URI https://quvhqhgbxcdrjebniesm.supabase.co/auth/v1/callback, Client ID/Secret in Supabase, and this Preview URL in Supabase Auth Redirect URLs.';
+  }
+  if (combined.includes('redirect_uri_mismatch') || combined.includes('redirect_to')) {
+    return lang === 'id'
+      ? 'URL Callback atau Redirect tidak cocok. Pastikan Redirect URL Supabase dan callback Google Cloud Console sudah sesuai.'
+      : 'Redirect URI mismatch. Ensure Supabase Auth Redirect URLs and Google Cloud Console callback URI match exactly.';
+  }
   if (combined.includes('failed to fetch') || combined.includes('network')) {
     return lang === 'id'
       ? 'Koneksi ke server Supabase Auth gagal. Periksa internet Anda.'
@@ -930,6 +1004,56 @@ export function getSupabaseAuthErrorMessage(error: unknown, lang: Language): str
     : lang === 'id'
       ? `Gagal masuk ke akun (${code || 'auth-error'}). Silakan coba lagi.`
       : `Sign in failed (${code || 'auth-error'}). Please try again.`;
+}
+
+export interface OnlineMatchSettlementResult {
+  ok: boolean;
+  alreadySettled?: boolean;
+  rankPoints?: number;
+  rankPointsDelta?: number;
+  coins?: number;
+  coinsDelta?: number;
+  error?: string;
+}
+
+export async function settleOnlineMatchViaSupabase(params: {
+  matchId: string;
+  winnerSlot: 'A' | 'B';
+  winReason: string;
+  shots: number;
+  duration: number;
+  isBot: boolean;
+}): Promise<OnlineMatchSettlementResult> {
+  if (!supabase || !isSupabaseSessionActive()) {
+    return { ok: false, error: 'Supabase session not active' };
+  }
+  try {
+    const { data, error } = await supabase.rpc('settle_online_match_result', {
+      p_match_id: params.matchId,
+      p_winner_slot: params.winnerSlot,
+      p_win_reason: params.winReason,
+      p_shots: Math.max(1, Math.floor(params.shots)),
+      p_duration: Math.max(1, Math.floor(params.duration)),
+      p_is_bot: params.isBot,
+    });
+    if (error) {
+      return { ok: false, error: error.message || 'Settlement RPC error' };
+    }
+    const payload = (data || {}) as Record<string, unknown>;
+    if (payload.ok === false) {
+      return { ok: false, error: String(payload.error || 'Match settlement rejected') };
+    }
+    return {
+      ok: true,
+      alreadySettled: Boolean(payload.already_settled),
+      rankPoints: typeof payload.rank_points === 'number' ? payload.rank_points : undefined,
+      rankPointsDelta: typeof payload.rank_points_delta === 'number' ? payload.rank_points_delta : undefined,
+      coins: typeof payload.coins === 'number' ? payload.coins : undefined,
+      coinsDelta: typeof payload.coins_delta === 'number' ? payload.coins_delta : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: extractSupabaseErrorInfo(err).message || 'Network settlement error' };
+  }
 }
 
 export async function loginWithGoogle(): Promise<void> {

@@ -982,6 +982,7 @@ export async function settleNonRankedMatchViaSupabase(params: {
   opponentAvatar: string;
   opponentRating: number;
   isBot?: boolean;
+  gameVariant?: GameVariant;
   currentProfile?: UserProfile;
 }): Promise<{
   ok: boolean;
@@ -1000,7 +1001,7 @@ export async function settleNonRankedMatchViaSupabase(params: {
     opponentName: params.opponentName,
     opponentAvatar: params.opponentAvatar,
     opponentRating: params.opponentRating,
-    gameVariant: '8ball',
+    gameVariant: params.gameVariant || '8ball',
     currentProfile: params.currentProfile,
   });
 }

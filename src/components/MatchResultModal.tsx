@@ -1,6 +1,7 @@
 import React from 'react';
-import { Check, Clock, Coins, Home, RotateCcw, Trophy, UserPlus, X } from 'lucide-react';
+import { Check, Clock, Coins, Home, Loader2, RotateCcw, ShieldAlert, Trophy, UserPlus, X } from 'lucide-react';
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button.tsx';
+import { resolveMatchOutcomeByIdentity, stripVictoryToneForLoser } from '../game/matchResult.ts';
 import type { PlayerSlot } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { t, type Language } from '../services/i18n.ts';
@@ -16,8 +17,11 @@ export interface MatchResultSummary {
   rankDelta?: number;
   newRankPoints?: number;
   matchFormat?: '1v1' | '2v2';
-  winnerSlot: PlayerSlot;
-  yourSlot: PlayerSlot;
+  winnerId?: string | null;
+  viewerUid?: string;
+  winnerVerificationStatus?: 'verified' | 'pending';
+  winnerSlot: PlayerSlot | null;
+  yourSlot: PlayerSlot | null;
   winReason: string;
   durationSec: number;
   playerA: {
@@ -69,8 +73,6 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
   onBackHome,
   onInviteFriend,
 }) => {
-  const youWon = result.winnerSlot === result.yourSlot;
-  const showCongrats = youWon || Boolean(result.isLocalPassPlay);
   const is2v2 = result.matchFormat === '2v2' || Boolean(result.playerA2 || result.playerB2);
   const isId = language === 'id';
 
@@ -91,14 +93,36 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
     potted: 0,
   };
 
+  const outcome = resolveMatchOutcomeByIdentity({
+    currentUserId: result.viewerUid,
+    winnerId: result.winnerId,
+    winningTeam: result.winnerSlot,
+    playerAId: safePlayerA.uid,
+    playerA2Id: result.playerA2?.uid,
+    playerBId: safePlayerB.uid,
+    playerB2Id: result.playerB2?.uid,
+    isLocalPassPlay: result.isLocalPassPlay,
+    requireVerifiedWinnerId:
+      !result.isLocalPassPlay &&
+      (result.winnerVerificationStatus === 'pending' || result.winnerSlot === null),
+  });
+
+  const isPending = outcome.status === 'pending';
+  const youWon = outcome.status === 'win';
+  const youLost = outcome.status === 'lose';
+  const isLocalPass = outcome.status === 'local_pass';
+
+  const effectiveWinningSlot = outcome.winningTeam;
   const winnerName =
-    result.winnerSlot === 'A'
+    effectiveWinningSlot === 'A'
       ? result.playerA2
         ? `${safePlayerA.username} & ${result.playerA2.username}`
         : safePlayerA.username
-      : result.playerB2
-        ? `${safePlayerB.username} & ${result.playerB2.username}`
-        : safePlayerB.username;
+      : effectiveWinningSlot === 'B'
+        ? result.playerB2
+          ? `${safePlayerB.username} & ${result.playerB2.username}`
+          : safePlayerB.username
+        : '';
 
   const isIncomingRematch =
     !result.isPractice &&
@@ -110,38 +134,107 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
   const safeCoinsEarned = Number.isFinite(result.coinsEarned) ? result.coinsEarned : 0;
   const safeDurationSec = Number.isFinite(result.durationSec) ? Math.max(0, result.durationSec) : 0;
 
+  const eyebrowLabel = youWon
+    ? t(language, 'congratulations')
+    : isPending
+      ? t(language, 'syncingResult')
+      : t(language, 'matchComplete');
+
+  const mainTitle = youWon
+    ? t(language, 'youWinTitle')
+    : youLost
+      ? t(language, 'youLoseTitle')
+      : isPending
+        ? t(language, 'matchComplete')
+        : `${winnerName} ${isId ? 'Menang' : 'Wins'}`;
+
+  const loserDetail = stripVictoryToneForLoser(result.winReason);
+  const subtitleText = youWon
+    ? t(language, 'youWon')
+    : youLost
+      ? t(language, 'betterLuckNextTime')
+      : isPending
+        ? t(language, 'verifyingWinner')
+        : result.winReason || t(language, 'matchComplete');
+
   return (
     <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         data-testid="match-result-modal"
-        aria-label={t(language, 'matchComplete')}
+        data-outcome={outcome.status}
+        aria-label={mainTitle}
         className="w-full max-w-lg zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         <div className="zenn-modal-body px-5 sm:px-6 py-5 space-y-4">
           <div className="text-center space-y-1.5">
             <div
               className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl neu-inset border mb-1 ${
-                showCongrats ? 'border-amber-400/40 text-amber-300' : 'border-white/15 text-zinc-300'
+                youWon
+                  ? 'border-amber-400/50 text-amber-300 bg-amber-500/10'
+                  : youLost
+                    ? 'border-rose-400/40 text-rose-300 bg-rose-500/10'
+                    : isPending
+                      ? 'border-sky-400/35 text-sky-300'
+                      : 'border-amber-400/35 text-amber-300'
               }`}
             >
-              <Trophy className="w-6 h-6" />
+              {youLost ? (
+                <ShieldAlert className="w-6 h-6" />
+              ) : isPending ? (
+                <Loader2 className="w-6 h-6 animate-spin" />
+              ) : (
+                <Trophy className="w-6 h-6" />
+              )}
             </div>
+
             <div
               data-testid="match-result-heading"
-              className={`text-xs font-extrabold uppercase tracking-wider ${
-                showCongrats ? 'text-amber-300' : 'text-zinc-400'
+              className={`text-xs font-extrabold uppercase tracking-[0.2em] ${
+                youWon
+                  ? 'text-amber-300'
+                  : youLost
+                    ? 'text-rose-300/90'
+                    : isPending
+                      ? 'text-sky-300'
+                      : 'text-zinc-400'
               }`}
             >
-              {showCongrats ? t(language, 'congratulations') : t(language, 'matchComplete')}
+              {eyebrowLabel}
             </div>
-            <h2 className="font-display text-2xl sm:text-3xl font-black text-[#f4f1ea]">
-              {winnerName} {isId ? 'Menang' : 'Wins'}
+
+            <h2
+              data-testid="match-result-title"
+              className={`font-display text-2xl sm:text-3xl font-black tracking-tight ${
+                youWon
+                  ? 'text-amber-200'
+                  : youLost
+                    ? 'text-rose-200'
+                    : 'text-[#f4f1ea]'
+              }`}
+            >
+              {mainTitle}
             </h2>
-            <p className="text-xs sm:text-sm font-medium text-[#a69a87]">
-              {youWon ? t(language, 'youWon') : result.winReason || t(language, 'youLost')}
+
+            <p data-testid="match-result-subtitle" className="text-xs sm:text-sm font-medium text-[#a69a87]">
+              {subtitleText}
             </p>
+
+            {youLost && loserDetail && (
+              <p className="text-[11px] text-[#8d8272]">{loserDetail}</p>
+            )}
+
+            {outcome.verified && winnerName && !isLocalPass && (
+              <div
+                data-testid="match-winner-banner"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs font-semibold text-amber-100 mt-1"
+              >
+                <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="text-[#c5b9a6]">{t(language, 'winnerLabel')}:</span>
+                <span className="font-extrabold text-amber-200 truncate max-w-[230px]">{winnerName}</span>
+              </div>
+            )}
           </div>
 
           {/* Ranked RP summary when finishing an online Ranked match */}
@@ -162,6 +255,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
             </div>
           ) : (
             result.isRanked &&
+            !isPending &&
             typeof result.newRankPoints === 'number' && (
               <div className="p-3 rounded-2xl neu-inset border border-amber-400/35 flex items-center justify-between gap-3">
                 <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
@@ -187,121 +281,157 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
               { slot: 'A' as const, data: safePlayerA, partner: result.playerA2, teamName: t(language, 'teamAlpha') },
               { slot: 'B' as const, data: safePlayerB, partner: result.playerB2, teamName: t(language, 'teamBravo') },
             ].map(({ slot, data, partner, teamName }) => {
-              const isWin = result.winnerSlot === slot;
+              const isWinCard = outcome.verified && outcome.winningTeam === slot;
+              const isViewerCard = outcome.viewerTeam === slot;
+              const isSelfPrimary = Boolean(result.viewerUid && result.viewerUid === data.uid);
+              const isSelfPartner = Boolean(result.viewerUid && partner?.uid && result.viewerUid === partner.uid);
+
               return (
                 <div
                   key={slot}
-                  data-selected={isWin ? 'true' : 'false'}
+                  data-testid={`result-card-${slot}`}
+                  data-selected={isWinCard ? 'true' : 'false'}
+                  data-winner={isWinCard ? 'true' : 'false'}
+                  data-viewer={isViewerCard ? 'true' : 'false'}
                   className="zenn-option-card p-3.5 text-center space-y-2"
                 >
-                <div className={`text-[10px] font-extrabold uppercase tracking-wider ${isWin ? 'text-amber-300' : 'text-[#a69a87]'}`}>
-                  {is2v2
-                    ? `${teamName} · ${isWin ? (isId ? 'Juara' : 'Winners') : isId ? 'Penantang' : 'Challengers'}`
-                    : isWin
-                      ? isId
-                        ? 'Pemenang'
-                        : 'Winner'
-                      : isId
-                        ? 'Penantang'
-                        : 'Challenger'}
-                </div>
-                <div className="flex items-center justify-center gap-1.5">
-                  <PlayerAvatar
-                    avatarId={data.avatar}
-                    customAvatarUrl={data.customAvatarUrl}
-                    frameId={data.frame}
-                    username={data.username}
-                    size="md"
-                  />
-                  {partner && (
+                  <div className="min-h-[20px] flex items-center justify-center flex-wrap gap-1">
+                    {isWinCard && (
+                      <span
+                        data-testid={`card-winner-badge-${slot}`}
+                        className="px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-400/55 text-[10px] font-extrabold uppercase tracking-wider text-amber-300"
+                      >
+                        {t(language, 'winnerBadge')}
+                      </span>
+                    )}
+                    {isViewerCard && (
+                      <span
+                        data-testid={`card-you-badge-${slot}`}
+                        className="px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/55 text-[10px] font-extrabold uppercase tracking-wider text-emerald-300"
+                      >
+                        {t(language, 'youBadge')}
+                      </span>
+                    )}
+                    {!isWinCard && !isViewerCard && (
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#a69a87]">
+                        {isPending
+                          ? is2v2
+                            ? teamName
+                            : 'PLAYER'
+                          : is2v2
+                            ? `${teamName} · ${t(language, 'challengerBadge')}`
+                            : t(language, 'challengerBadge')}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-center gap-1.5">
                     <PlayerAvatar
-                      avatarId={partner.avatar}
-                      customAvatarUrl={partner.customAvatarUrl}
-                      frameId={partner.frame}
-                      username={partner.username}
+                      avatarId={data.avatar}
+                      customAvatarUrl={data.customAvatarUrl}
+                      frameId={data.frame}
+                      username={data.username}
                       size="md"
                     />
-                  )}
+                    {partner && (
+                      <PlayerAvatar
+                        avatarId={partner.avatar}
+                        customAvatarUrl={partner.customAvatarUrl}
+                        frameId={partner.frame}
+                        username={partner.username}
+                        size="md"
+                      />
+                    )}
+                  </div>
+
+                  <div className="text-sm font-bold text-[#f4f1ea] truncate">
+                    {partner
+                      ? `${data.username}${isSelfPrimary ? ' (You)' : ''} & ${partner.username}${isSelfPartner ? ' (You)' : ''}`
+                      : data.username}
+                  </div>
+
+                  <div className="text-[11px] font-mono-tabular text-[#a69a87]">
+                    {isId ? `Masuk ${data.potted} · Sodok ${data.shots}` : `Potted ${data.potted} · Shots ${data.shots}`}
+                  </div>
                 </div>
-                <div className="text-sm font-bold text-[#f4f1ea] truncate">
-                  {partner ? `${data.username} & ${partner.username}` : data.username}
-                </div>
-                <div className="text-[11px] font-mono-tabular text-[#a69a87]">
-                  {isId ? `Masuk ${data.potted} · Sodok ${data.shots}` : `Potted ${data.potted} · Shots ${data.shots}`}
-                </div>
+              );
+            })}
+          </div>
+
+          {/* Rewards & Duration */}
+          <div className="grid grid-cols-2 gap-2.5 text-center">
+            <div className="p-3 rounded-xl neu-inset">
+              <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">
+                <Coins className="w-3.5 h-3.5 text-amber-400" />
+                <span>{isId ? 'Hadiah Koin' : 'Coins Earned'}</span>
               </div>
-            );
-          })}
-        </div>
-
-        {/* Rewards & Duration */}
-        <div className="grid grid-cols-2 gap-2.5 text-center">
-          <div className="p-3 rounded-xl neu-inset">
-            <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">
-              <Coins className="w-3.5 h-3.5 text-amber-400" />
-              <span>{isId ? 'Hadiah Koin' : 'Coins Earned'}</span>
-            </div>
-            <div className="font-mono-tabular text-base font-extrabold text-amber-300 mt-0.5">
-              +{safeCoinsEarned.toLocaleString()}
-            </div>
-          </div>
-          <div className="p-3 rounded-xl neu-inset">
-            <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">
-              <Clock className="w-3.5 h-3.5 text-zinc-300" />
-              <span>{isId ? 'Durasi' : 'Duration'}</span>
-            </div>
-            <div className="font-mono-tabular text-base font-extrabold text-[#f4f1ea] mt-0.5">
-              {Math.floor(safeDurationSec / 60)}:{String(safeDurationSec % 60).padStart(2, '0')}
-            </div>
-          </div>
-        </div>
-
-        {/* Mutual Rematch Status Prompts */}
-        {isIncomingRematch && (
-          <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-400/35 space-y-2 text-center">
-            <div className="text-xs font-bold text-amber-200">{t(language, 'rematchIncoming')}</div>
-            <div className="flex items-center justify-center gap-2">
-              <button
-                type="button"
-                data-testid="accept-rematch-btn"
-                onClick={() => {
-                  audioEngine.playClick();
-                  (onAcceptRematch || onRematch)();
-                }}
-                className="px-3.5 py-1.5 rounded-lg neu-btn-blue text-xs font-bold flex items-center gap-1 cursor-pointer"
+              <div
+                data-testid="match-coins-earned"
+                className="font-mono-tabular text-base font-extrabold text-amber-300 mt-0.5"
               >
-                <Check className="w-3.5 h-3.5" />
-                <span>{t(language, 'rematchAccept')}</span>
-              </button>
-              {onDeclineRematch && (
+                {isPending ? '--' : `+${safeCoinsEarned.toLocaleString()}`}
+              </div>
+            </div>
+            <div className="p-3 rounded-xl neu-inset">
+              <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-zinc-300" />
+                <span>{isId ? 'Durasi' : 'Duration'}</span>
+              </div>
+              <div
+                data-testid="match-duration"
+                className="font-mono-tabular text-base font-extrabold text-[#f4f1ea] mt-0.5"
+              >
+                {Math.floor(safeDurationSec / 60)}:{String(safeDurationSec % 60).padStart(2, '0')}
+              </div>
+            </div>
+          </div>
+
+          {/* Mutual Rematch Status Prompts */}
+          {isIncomingRematch && (
+            <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-400/35 space-y-2 text-center">
+              <div className="text-xs font-bold text-amber-200">{t(language, 'rematchIncoming')}</div>
+              <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
-                  data-testid="decline-rematch-btn"
+                  data-testid="accept-rematch-btn"
                   onClick={() => {
                     audioEngine.playClick();
-                    onDeclineRematch();
+                    (onAcceptRematch || onRematch)();
                   }}
-                  className="px-3.5 py-1.5 rounded-lg neu-inset text-zinc-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-lg neu-btn-blue text-xs font-bold flex items-center gap-1 cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  <span>{t(language, 'rematchDecline')}</span>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{t(language, 'rematchAccept')}</span>
                 </button>
-              )}
+                {onDeclineRematch && (
+                  <button
+                    type="button"
+                    data-testid="decline-rematch-btn"
+                    onClick={() => {
+                      audioEngine.playClick();
+                      onDeclineRematch();
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg neu-inset text-zinc-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>{t(language, 'rematchDecline')}</span>
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {result.rematchStatus === 'declined' && (
-          <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-500/35 text-center text-xs text-red-200 font-semibold">
-            {t(language, 'rematchDeclined')}
-          </div>
-        )}
+          {result.rematchStatus === 'declined' && (
+            <div className="p-2.5 rounded-xl bg-red-950/50 border border-red-500/35 text-center text-xs text-red-200 font-semibold">
+              {t(language, 'rematchDeclined')}
+            </div>
+          )}
 
-        {result.rematchStatus === 'expired' && (
-          <div className="p-2.5 rounded-xl neu-inset text-center text-xs text-zinc-300 font-semibold">
-            {t(language, 'rematchExpired')}
-          </div>
-        )}
+          {result.rematchStatus === 'expired' && (
+            <div className="p-2.5 rounded-xl neu-inset text-center text-xs text-zinc-300 font-semibold">
+              {t(language, 'rematchExpired')}
+            </div>
+          )}
         </div>
 
         {/* Docked Sticky Action Buttons */}
@@ -338,6 +468,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
           {!result.isPractice && onInviteFriend && (
             <button
               type="button"
+              data-testid="invite-friend-btn"
               onClick={() => {
                 audioEngine.playClick();
                 onInviteFriend();

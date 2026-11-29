@@ -1570,7 +1570,12 @@ export function subscribeSupabaseMatch(
         ({ new: nextRow }) => {
           if (disposed || !nextRow) return;
           const mapped = mapMatchStateRow(nextRow as Record<string, unknown>);
-          if (!latestDoc || mapped.seq >= latestDoc.seq || mapped.status !== latestDoc.status) {
+          if (
+            !latestDoc ||
+            mapped.seq >= latestDoc.seq ||
+            mapped.status !== latestDoc.status ||
+            (mapped.winnerId && mapped.winnerId !== latestDoc.winnerId)
+          ) {
             latestDoc = mapped;
             matchDocMemoryCache.set(matchId, mapped);
             onMatchUpdate(mapped);
@@ -1657,7 +1662,12 @@ export function subscribeSupabaseMatch(
     .then(({ data, error }) => {
       if (disposed || error || !data) return;
       const mapped = mapMatchStateRow(data as Record<string, unknown>);
-      if (!latestDoc || mapped.seq >= latestDoc.seq) {
+      if (
+        !latestDoc ||
+        mapped.seq >= latestDoc.seq ||
+        mapped.status !== latestDoc.status ||
+        (mapped.winnerId && mapped.winnerId !== latestDoc.winnerId)
+      ) {
         latestDoc = mapped;
         matchDocMemoryCache.set(matchId, mapped);
         onMatchUpdate(mapped);
@@ -1681,6 +1691,48 @@ export function subscribeSupabaseMatch(
   };
 }
 
+export async function fetchAuthoritativeMatchOutcome(
+  matchId: string,
+): Promise<SupabaseMatchDoc | null> {
+  if (!supabase || !matchId) {
+    return matchDocMemoryCache.get(matchId) ?? null;
+  }
+  try {
+    const { data, error } = await supabase
+      .from('game_match_states')
+      .select('*')
+      .eq('match_id', matchId)
+      .maybeSingle();
+    if (!error && data) {
+      const mapped = mapMatchStateRow(data as Record<string, unknown>);
+      if (!mapped.winnerId) {
+        const { data: mrRows } = await supabase
+          .from('match_results')
+          .select('player_id, won, opponent_user_id')
+          .eq('app_match_id', matchId)
+          .limit(4);
+        if (mrRows && mrRows.length > 0) {
+          const winnerRow = mrRows.find((r) => Boolean(r.won) && r.player_id);
+          const loserRow = mrRows.find((r) => !r.won && r.opponent_user_id);
+          const derivedWinnerId = winnerRow?.player_id
+            ? String(winnerRow.player_id)
+            : loserRow?.opponent_user_id
+              ? String(loserRow.opponent_user_id)
+              : '';
+          if (derivedWinnerId) {
+            mapped.winnerId = derivedWinnerId;
+          }
+        }
+      }
+      matchDocMemoryCache.set(matchId, mapped);
+      return mapped;
+    }
+  } catch {
+    // Fallback to memory cache if table unavailable
+  }
+  return matchDocMemoryCache.get(matchId) ?? null;
+}
+
 export async function pushSupabaseMatchAction(
   matchId: string,
   payload: Partial<
@@ -1689,25 +1741,19 @@ export async function pushSupabaseMatchAction(
       'currentTurn' | 'status' | 'winnerId' | 'endedAt' | 'seq' | 'winReason' | 'balls' | 'rules' | 'lastAction' | 'aimState'
     >
   >,
-): Promise<void> {
-  if (!supabase || !matchId) return;
+): Promise<{ ok: boolean; dbPersisted: boolean; matchDoc?: SupabaseMatchDoc }> {
+  if (!supabase || !matchId) return { ok: false, dbPersisted: false };
 
   const prev = matchDocMemoryCache.get(matchId);
-  if (prev) {
-    matchDocMemoryCache.set(matchId, { ...prev, ...payload });
+  const optimisticDoc = prev ? { ...prev, ...payload } : undefined;
+  if (optimisticDoc) {
+    matchDocMemoryCache.set(matchId, optimisticDoc);
   }
 
-  const cleanBroadcast = stripUndefinedDeep(payload);
-  const chan = activeMatchChannels.get(matchId);
-  if (chan) {
-    void chan.send({ type: 'broadcast', event: 'action', payload: cleanBroadcast });
-  }
-
-  // Non-fatal DB update if additive game_match_states table is present
   const dbPatch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (payload.currentTurn !== undefined) dbPatch.current_turn = payload.currentTurn;
   if (payload.status !== undefined) dbPatch.status = payload.status;
-  if (payload.winnerId !== undefined) dbPatch.winner_id = payload.winnerId;
+  if (payload.winnerId !== undefined) dbPatch.winner_id = payload.winnerId || null;
   if (payload.endedAt !== undefined) dbPatch.ended_at = payload.endedAt;
   if (payload.seq !== undefined) dbPatch.seq = payload.seq;
   if (payload.winReason !== undefined) dbPatch.win_reason = payload.winReason;
@@ -1716,9 +1762,47 @@ export async function pushSupabaseMatchAction(
   if (payload.lastAction !== undefined) dbPatch.last_action = stripUndefinedDeep(payload.lastAction);
   if (payload.aimState !== undefined) dbPatch.aim_state = stripUndefinedDeep(payload.aimState);
 
-  void Promise.resolve(
-    supabase.from('game_match_states').update(dbPatch).eq('match_id', matchId),
-  ).catch(() => undefined);
+  let dbPersisted = false;
+  let canonicalDoc: SupabaseMatchDoc | undefined = optimisticDoc;
+
+  if (payload.status === 'completed') {
+    try {
+      const { data: updatedRow, error } = await supabase
+        .from('game_match_states')
+        .update(dbPatch)
+        .eq('match_id', matchId)
+        .select('*')
+        .maybeSingle();
+      if (!error && updatedRow) {
+        dbPersisted = true;
+        canonicalDoc = mapMatchStateRow(updatedRow as Record<string, unknown>);
+        matchDocMemoryCache.set(matchId, canonicalDoc);
+      }
+    } catch {
+      dbPersisted = false;
+    }
+  } else {
+    void Promise.resolve(
+      supabase.from('game_match_states').update(dbPatch).eq('match_id', matchId),
+    ).catch(() => undefined);
+  }
+
+  const broadcastPayload = canonicalDoc
+    ? stripUndefinedDeep({
+        ...payload,
+        ...(canonicalDoc.status ? { status: canonicalDoc.status } : {}),
+        ...(canonicalDoc.winnerId ? { winnerId: canonicalDoc.winnerId } : {}),
+        ...(canonicalDoc.winReason ? { winReason: canonicalDoc.winReason } : {}),
+        ...(canonicalDoc.rules ? { rules: canonicalDoc.rules } : {}),
+      })
+    : stripUndefinedDeep(payload);
+
+  const chan = activeMatchChannels.get(matchId);
+  if (chan) {
+    void chan.send({ type: 'broadcast', event: 'action', payload: broadcastPayload });
+  }
+
+  return { ok: true, dbPersisted, matchDoc: canonicalDoc };
 }
 
 export async function pushSupabaseAimState(

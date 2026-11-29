@@ -29,6 +29,7 @@ import { isFullscreenSupported, useFullscreenState } from '../services/fullscree
 import { t } from '../services/i18n.ts';
 import type { PracticeSubMode } from './PracticeSetupModal.tsx';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
+import { ProfileBackgroundLayer } from './ProfileBackgroundLayer.tsx';
 import { RankBadge } from './RankBadge.tsx';
 import { ArcadeBackdrop } from './ArcadeBackdrop.tsx';
 
@@ -125,9 +126,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             {/* Top-Left: Luxury Frosted Profile Plate with Level, Rank Tier Trigger, and 9-Digit ID */}
             <div
               data-testid="profile-card"
-              className="order-1 w-full md:w-auto md:justify-self-start ios-glass-dock rounded-2xl px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2.5 sm:gap-3 min-w-0 max-w-full"
+              className="relative overflow-hidden order-1 w-full md:w-auto md:justify-self-start ios-glass-dock rounded-2xl px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2.5 sm:gap-3 min-w-0 max-w-full"
             >
-              <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 overflow-hidden">
+              <ProfileBackgroundLayer
+                backgroundId={profile.equippedBackground}
+                variant="plate"
+                scrim
+                className="absolute inset-0 rounded-2xl"
+              />
+              <div className="relative z-10 flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => {
@@ -156,10 +163,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     }}
                     className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
                   >
-                    <span className="font-display font-bold text-xs sm:text-sm text-[#f8f5ee] truncate max-w-[130px] sm:max-w-[148px]">
+                    <span className="font-display font-bold text-xs sm:text-sm text-[#f8f5ee] truncate max-w-[130px] sm:max-w-[148px] drop-shadow-sm">
                       {profile.username}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded-md bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-md bg-black/45 border border-amber-300/40 text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
                       LV.{profile.level}
                     </span>
                   </button>
@@ -185,7 +192,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     )}
                     <span
                       data-testid="profile-player-id"
-                      className="text-[10px] sm:text-[11px] font-mono-tabular font-semibold text-[#b8ae9c] tracking-tight whitespace-nowrap truncate"
+                      className="text-[10px] sm:text-[11px] font-mono-tabular font-semibold text-[#dfd5c3] tracking-tight whitespace-nowrap truncate drop-shadow-sm"
                     >
                       {formattedPlayerId}
                     </span>
@@ -199,7 +206,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 data-testid="copy-player-id-btn"
                 aria-label={t(lang, 'copyId')}
                 title={t(lang, 'copyId')}
-                className="p-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[#e2d6be] hover:text-amber-300 shrink-0 transition-colors cursor-pointer"
+                className="relative z-10 p-2 rounded-xl bg-black/40 hover:bg-black/60 border border-white/15 text-[#e2d6be] hover:text-amber-300 shrink-0 transition-colors cursor-pointer"
               >
                 {copiedId ? <Check className="w-3.5 h-3.5 text-amber-400" /> : <Copy className="w-3.5 h-3.5" />}
               </button>

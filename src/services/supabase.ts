@@ -1,5 +1,6 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
+import { isValidProfileBackgroundId, normalizeOwnedBackgrounds, resolveEquippedBackground } from '../game/backgrounds.ts';
 import { DAILY_REWARD_SCHEDULE, DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { DEFAULT_KEY_BINDINGS, normalizeKeyBindings } from '../game/controls.ts';
 import {
@@ -8,7 +9,12 @@ import {
   sanitizePlayerLocation,
 } from '../game/location.ts';
 import { generateRandomPlayerId, stripPlayerId } from '../game/playerId.ts';
-import { applyClaimTierReward, applyCompletedMatchToStats, type RankTierReward } from '../game/rank.ts';
+import {
+  applyCompletedMatchToStats,
+  getRankTierReward,
+  normalizeClaimedTierRewards,
+  type RankTierReward,
+} from '../game/rank.ts';
 import type { GameVariant, PlayerLocation, RankTier, UserProfile, UserSettings } from '../game/types.ts';
 import type { Language } from './i18n.ts';
 import {
@@ -16,8 +22,13 @@ import {
   loadLocalSupabaseExtras,
   mapProfileRowToUserProfile,
   mapSettingsRowToUserSettings,
+  parseClaimTierRewardPayload,
+  parseEnsureStarterStatePayload,
+  parseEquipBackgroundPayload,
+  parseOnlineMatchSettlementPayload,
   resolveSupabaseAuthProvider,
   saveLocalSupabaseExtras,
+  type OnlineMatchSettlementResult,
 } from './supabaseHelpers.ts';
 
 const SUPABASE_URL = String(import.meta.env.VITE_SUPABASE_URL || '').trim();
@@ -245,6 +256,53 @@ async function fetchWalletCoins(uid: string): Promise<number | undefined> {
   return undefined;
 }
 
+const PROFILE_SELECT_BASE =
+  'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at';
+const PROFILE_SELECT_EXTENDED =
+  'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, active_background, owned_backgrounds, highest_rank_points, claimed_tier_rewards, created_at';
+
+function isMissingColumnOrRpcError(err: unknown): boolean {
+  const { code, message } = extractSupabaseErrorInfo(err);
+  const lower = `${code} ${message}`.toLowerCase();
+  return (
+    code === '42703' ||
+    code === '42883' ||
+    code === 'PGRST204' ||
+    code === 'PGRST202' ||
+    code === '404' ||
+    lower.includes('does not exist') ||
+    lower.includes('could not find the function') ||
+    lower.includes('schema cache')
+  );
+}
+
+async function selectProfileRowWithFallback(uid: string): Promise<{
+  row: Record<string, unknown> | null;
+  error: { code?: string; message?: string } | null;
+}> {
+  if (!supabase) return { row: null, error: { message: 'Supabase unavailable' } };
+  const extRes = await supabase
+    .from('profiles')
+    .select(PROFILE_SELECT_EXTENDED)
+    .eq('user_id', uid)
+    .maybeSingle();
+  if (!extRes.error) {
+    return { row: (extRes.data as Record<string, unknown> | null) ?? null, error: null };
+  }
+  if (!isMissingColumnOrRpcError(extRes.error)) {
+    return { row: null, error: extRes.error };
+  }
+  const baseRes = await supabase
+    .from('profiles')
+    .select(PROFILE_SELECT_BASE)
+    .eq('user_id', uid)
+    .maybeSingle();
+  return {
+    row: (baseRes.data as Record<string, unknown> | null) ?? null,
+    error: baseRes.error,
+  };
+}
+
 export async function syncSupabaseUserProfile(
   user: User,
   preferredName?: string,
@@ -272,26 +330,44 @@ export async function syncSupabaseUserProfile(
       extras.location = defaultRegion;
     }
 
-    const { data: existingRow, error: selectErr } = await supabase
-      .from('profiles')
-      .select('user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at')
-      .eq('user_id', user.id)
-      .maybeSingle();
+    const { row: existingRow, error: selectErr } = await selectProfileRowWithFallback(user.id);
 
     if (selectErr) {
       throw new Error(selectErr.message || 'Failed to load Supabase player profile.');
     }
 
-    const walletCoins = await fetchWalletCoins(user.id);
+    let walletCoins = await fetchWalletCoins(user.id);
     if (walletCoins === undefined) {
       try {
         await supabase
           .from('player_wallets')
-          .upsert({ user_id: user.id, coins: 5000 }, { onConflict: 'user_id', ignoreDuplicates: true });
+          .upsert({ user_id: user.id, coins: 15000 }, { onConflict: 'user_id', ignoreDuplicates: true });
+        walletCoins = await fetchWalletCoins(user.id);
       } catch {
         // Non-fatal if server trigger or RLS already handles wallet initialization
       }
     }
+
+    // Idempotently ensure starter wallet (15,000 coins for new accounts only) & Starter Background when RPC is deployed
+    const applyStarterRpcOnRow = async (rowObj: Record<string, unknown>) => {
+      try {
+        const rpcRes = await supabase!.rpc('ensure_player_starter_state');
+        if (!rpcRes.error && rpcRes.data) {
+          const parsed = parseEnsureStarterStatePayload(rpcRes.data);
+          if (parsed.ok) {
+            if (typeof parsed.coins === 'number') walletCoins = parsed.coins;
+            rowObj.active_background = parsed.activeBackground;
+            rowObj.owned_backgrounds = parsed.ownedBackgrounds;
+            if (typeof parsed.highestRankPoints === 'number') {
+              rowObj.highest_rank_points = parsed.highestRankPoints;
+            }
+            rowObj.claimed_tier_rewards = parsed.claimedTierRewards;
+          }
+        }
+      } catch {
+        // Safe ignore if migration RPC has not been applied on live Supabase yet
+      }
+    };
 
     if (existingRow) {
       const currentDisplayName = String(existingRow.display_name || '').trim();
@@ -326,6 +402,8 @@ export async function syncSupabaseUserProfile(
         existingRow.display_name = targetDisplayName;
       }
 
+      await applyStarterRpcOnRow(existingRow);
+
       return mapProfileRowToUserProfile(existingRow as Record<string, unknown>, user.id, {
         walletCoins,
         authProvider,
@@ -334,7 +412,6 @@ export async function syncSupabaseUserProfile(
     }
 
     // Fallback insert if DB auth trigger hasn't created the profile row yet
-    const uniqueDigits = stripPlayerId(generateRandomPlayerId());
     const meta = (user.user_metadata || {}) as Record<string, unknown>;
     const metaName =
       typeof meta.full_name === 'string'
@@ -351,28 +428,36 @@ export async function syncSupabaseUserProfile(
       (authProvider === 'guest' ? `Guest_${shortTag}` : user.email?.split('@')[0] || `Player_${shortTag}`);
     const cleanUsername = sanitizeUsernameForRule(rawName);
 
-    const { data: insertedRow, error: insertErr } = await supabase
-      .from('profiles')
-      .upsert(
-        {
-          user_id: user.id,
-          player_id: uniqueDigits,
-          display_name: cleanUsername,
-          avatar_url: '',
-        },
-        { onConflict: 'user_id' },
-      )
-      .select('user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at')
-      .single();
+    let insertedRow: Record<string, unknown> | null = null;
+    let insertErr: { code?: string; message?: string } | null = null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const uniqueDigits = stripPlayerId(generateRandomPlayerId());
+      const res = await supabase
+        .from('profiles')
+        .upsert(
+          {
+            user_id: user.id,
+            player_id: uniqueDigits,
+            display_name: cleanUsername,
+            avatar_url: '',
+          },
+          { onConflict: 'user_id' },
+        )
+        .select(PROFILE_SELECT_BASE)
+        .single();
+      insertedRow = (res.data as Record<string, unknown> | null) ?? null;
+      insertErr = res.error;
+      if (!insertErr && insertedRow) break;
+      const errInfo = extractSupabaseErrorInfo(insertErr);
+      if (errInfo.code !== '23505') break;
+    }
 
     if (insertErr || !insertedRow) {
-      const { data: retryRow } = await supabase
-        .from('profiles')
-        .select('user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at')
-        .eq('user_id', user.id)
-        .maybeSingle();
+      const { row: retryRow } = await selectProfileRowWithFallback(user.id);
       if (retryRow) {
-        return mapProfileRowToUserProfile(retryRow as Record<string, unknown>, user.id, {
+        await applyStarterRpcOnRow(retryRow);
+        return mapProfileRowToUserProfile(retryRow, user.id, {
           walletCoins,
           authProvider,
           extras: loadLocalSupabaseExtras(user.id),
@@ -380,6 +465,8 @@ export async function syncSupabaseUserProfile(
       }
       throw new Error(insertErr?.message || 'Failed to create Supabase player profile.');
     }
+
+    await applyStarterRpcOnRow(insertedRow);
 
     return mapProfileRowToUserProfile(insertedRow as Record<string, unknown>, user.id, {
       walletCoins,
@@ -680,6 +767,62 @@ export async function equipShopItemViaSupabase(
   };
 }
 
+export async function equipProfileBackgroundViaSupabase(
+  backgroundId: string,
+  currentProfile?: UserProfile,
+): Promise<{ ok: true; profile: UserProfile } | { ok: false; error: string }> {
+  const base = await resolveCurrentProfileSnapshot(currentProfile);
+  if (!base || !supabase || !isSupabaseSessionActive()) {
+    return { ok: false, error: 'Not signed in' };
+  }
+  if (!isValidProfileBackgroundId(backgroundId)) {
+    return { ok: false, error: 'Invalid profile background' };
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('equip_profile_background', {
+      p_background_id: backgroundId,
+    });
+    if (error) {
+      const info = extractSupabaseErrorInfo(error);
+      if (isMissingColumnOrRpcError(error)) {
+        return {
+          ok: false,
+          error: 'Background equip requires running the Supabase migration SQL first.',
+        };
+      }
+      return { ok: false, error: info.message || 'Failed to equip profile background' };
+    }
+
+    const parsed = parseEquipBackgroundPayload(data);
+    if (!parsed.ok || !parsed.activeBackground) {
+      return { ok: false, error: parsed.error || 'Background equip rejected by server' };
+    }
+
+    const nextOwned = parsed.ownedBackgrounds || normalizeOwnedBackgrounds(base.ownedBackgrounds);
+    const nextEquipped = resolveEquippedBackground(parsed.activeBackground, nextOwned);
+    saveLocalSupabaseExtras(base.uid, {
+      equippedBackground: nextEquipped,
+      ownedBackgrounds: nextOwned,
+    });
+
+    return {
+      ok: true,
+      profile: {
+        ...base,
+        equippedBackground: nextEquipped,
+        ownedBackgrounds: nextOwned,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractSupabaseErrorInfo(err).message || 'Network error while equipping background',
+    };
+  }
+}
+
 export async function claimTierRewardViaSupabase(
   tier: RankTier,
   currentProfile?: UserProfile,
@@ -688,19 +831,81 @@ export async function claimTierRewardViaSupabase(
   | { ok: false; error: string }
 > {
   const base = await resolveCurrentProfileSnapshot(currentProfile);
-  if (!base) return { ok: false, error: 'Not signed in' };
+  if (!base || !supabase || !isSupabaseSessionActive()) {
+    return { ok: false, error: 'Not signed in' };
+  }
 
-  const claimed = applyClaimTierReward(base, tier);
-  if (!claimed.ok) return claimed;
+  try {
+    const { data, error } = await supabase.rpc('claim_rank_tier_reward', {
+      p_tier: tier,
+    });
 
-  const prevExtras = loadLocalSupabaseExtras(base.uid);
-  saveLocalSupabaseExtras(base.uid, {
-    coinDelta: (prevExtras.coinDelta || 0) + claimed.reward.coins,
-    ownedItems: claimed.profile.ownedItems,
-    claimedTierRewards: claimed.profile.claimedTierRewards,
-  });
+    if (error) {
+      const info = extractSupabaseErrorInfo(error);
+      if (isMissingColumnOrRpcError(error)) {
+        return {
+          ok: false,
+          error: 'Tier reward claim requires applying the Supabase migration SQL first.',
+        };
+      }
+      return { ok: false, error: info.message || 'Failed to verify tier reward claim on server' };
+    }
 
-  return claimed;
+    const parsed = parseClaimTierRewardPayload(data);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error || 'Tier reward claim rejected by server' };
+    }
+
+    const reward = getRankTierReward(tier);
+    const nextOwnedItems = Array.from(
+      new Set([...(base.ownedItems || []), reward.avatarId, reward.frameId]),
+    );
+    const nextOwnedBackgrounds =
+      parsed.ownedBackgrounds ??
+      normalizeOwnedBackgrounds([...(base.ownedBackgrounds || []), reward.backgroundId]);
+    const nextClaimed =
+      parsed.claimedTierRewards ??
+      normalizeClaimedTierRewards([...(base.claimedTierRewards || []), tier]);
+    const nextCoins =
+      typeof parsed.coins === 'number'
+        ? parsed.coins
+        : Math.max(0, base.coins + (parsed.coinsAwarded ?? reward.coins));
+    const nextPeak = Math.max(
+      base.rankPoints ?? 0,
+      base.highestRankPoints ?? 0,
+      parsed.highestRankPoints ?? 0,
+    );
+
+    saveLocalSupabaseExtras(base.uid, {
+      ownedItems: nextOwnedItems,
+      ownedBackgrounds: nextOwnedBackgrounds,
+      claimedTierRewards: nextClaimed,
+      highestRankPoints: nextPeak,
+    });
+
+    return {
+      ok: true,
+      reward,
+      profile: {
+        ...base,
+        coins: nextCoins,
+        ownedItems: nextOwnedItems,
+        ownedBackgrounds: nextOwnedBackgrounds,
+        equippedBackground: resolveEquippedBackground(
+          parsed.activeBackground ?? base.equippedBackground,
+          nextOwnedBackgrounds,
+        ),
+        claimedTierRewards: nextClaimed,
+        highestRankPoints: nextPeak,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractSupabaseErrorInfo(err).message || 'Network error while claiming tier reward',
+    };
+  }
 }
 
 export async function recordQuickAiMatchViaSupabase(params: {
@@ -876,14 +1081,30 @@ export async function fetchSupabaseMatchHistory(
 ): Promise<SupabaseMatchHistoryEntry[]> {
   if (!supabase || !isSupabaseSessionActive() || !uid) return [];
   try {
-    const { data, error } = await supabase
+    let data: Array<Record<string, unknown>> | null = null;
+    const withAppMatch = await supabase
       .from('match_results')
-      .select('match_id, room_id, player_id, opponent_user_id, ball_mode, game_mode, won, rank_points_change, finished_at')
+      .select(
+        'match_id, app_match_id, room_id, player_id, opponent_type, opponent_user_id, ball_mode, game_mode, won, rank_points_change, finished_at',
+      )
       .eq('player_id', uid)
       .order('finished_at', { ascending: false })
       .limit(limitCount);
 
-    if (error || !data || data.length === 0) return [];
+    if (withAppMatch.error) {
+      const baseRes = await supabase
+        .from('match_results')
+        .select('match_id, room_id, player_id, opponent_type, opponent_user_id, ball_mode, game_mode, won, rank_points_change, finished_at')
+        .eq('player_id', uid)
+        .order('finished_at', { ascending: false })
+        .limit(limitCount);
+      if (baseRes.error || !baseRes.data) return [];
+      data = baseRes.data as Array<Record<string, unknown>>;
+    } else {
+      data = (withAppMatch.data as Array<Record<string, unknown>> | null) ?? null;
+    }
+
+    if (!data || data.length === 0) return [];
 
     const oppIds = Array.from(
       new Set(
@@ -909,9 +1130,10 @@ export async function fetchSupabaseMatchHistory(
     return data.map((d) => {
       const opp = oppMap.get(String(d.opponent_user_id || ''));
       const won = Boolean(d.won);
+      const isBotOpp = String(d.opponent_type || '').toLowerCase() === 'bot';
       return {
-        matchId: String(d.match_id || ''),
-        opponentName: opp?.display_name || 'Opponent',
+        matchId: String(d.app_match_id || d.match_id || ''),
+        opponentName: opp?.display_name || (isBotOpp ? 'Calibrated Bot' : 'Opponent'),
         opponentAvatar: opp?.avatar_url && opp.avatar_url.startsWith('avatar_') ? opp.avatar_url : 'avatar_ace',
         result: won ? 'win' : 'loss',
         shots: 0,
@@ -1006,15 +1228,7 @@ export function getSupabaseAuthErrorMessage(error: unknown, lang: Language): str
       : `Sign in failed (${code || 'auth-error'}). Please try again.`;
 }
 
-export interface OnlineMatchSettlementResult {
-  ok: boolean;
-  alreadySettled?: boolean;
-  rankPoints?: number;
-  rankPointsDelta?: number;
-  coins?: number;
-  coinsDelta?: number;
-  error?: string;
-}
+export type { OnlineMatchSettlementResult };
 
 export async function settleOnlineMatchViaSupabase(params: {
   matchId: string;
@@ -1037,20 +1251,10 @@ export async function settleOnlineMatchViaSupabase(params: {
       p_is_bot: params.isBot,
     });
     if (error) {
-      return { ok: false, error: error.message || 'Settlement RPC error' };
+      const info = extractSupabaseErrorInfo(error);
+      return { ok: false, code: info.code || undefined, error: info.message || 'Settlement RPC error' };
     }
-    const payload = (data || {}) as Record<string, unknown>;
-    if (payload.ok === false) {
-      return { ok: false, error: String(payload.error || 'Match settlement rejected') };
-    }
-    return {
-      ok: true,
-      alreadySettled: Boolean(payload.already_settled),
-      rankPoints: typeof payload.rank_points === 'number' ? payload.rank_points : undefined,
-      rankPointsDelta: typeof payload.rank_points_delta === 'number' ? payload.rank_points_delta : undefined,
-      coins: typeof payload.coins === 'number' ? payload.coins : undefined,
-      coinsDelta: typeof payload.coins_delta === 'number' ? payload.coins_delta : undefined,
-    };
+    return parseOnlineMatchSettlementPayload(data || {});
   } catch (err) {
     return { ok: false, error: extractSupabaseErrorInfo(err).message || 'Network settlement error' };
   }

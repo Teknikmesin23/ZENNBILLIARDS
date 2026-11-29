@@ -11,6 +11,8 @@ export interface MatchResultSummary {
   isPractice: boolean;
   isLocalPassPlay?: boolean;
   isRanked?: boolean;
+  rankedSettlementPaused?: boolean;
+  rankedSettlementNote?: string;
   rankDelta?: number;
   newRankPoints?: number;
   matchFormat?: '1v1' | '2v2';
@@ -143,22 +145,40 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
           </div>
 
           {/* Ranked RP summary when finishing an online Ranked match */}
-          {result.isRanked && typeof result.newRankPoints === 'number' && (
-            <div className="p-3 rounded-2xl neu-inset border border-amber-400/35 flex items-center justify-between gap-3">
-              <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
-              <div className="text-right font-mono-tabular">
-                <div className="text-[10px] uppercase tracking-wider text-[#a69a87] font-bold">
-                  {t(language, 'rankDeltaLabel')}
-                </div>
-                <div
-                  className={`text-sm font-black ${
-                    rankDelta >= 0 ? 'text-amber-300' : 'text-red-400'
-                  }`}
-                >
-                  {rankDelta >= 0 ? `+${rankDelta}` : `${rankDelta}`} RP
+          {result.isRanked && result.rankedSettlementPaused ? (
+            <div
+              data-testid="ranked-settlement-paused-banner"
+              className="p-3 rounded-2xl bg-amber-950/40 border border-amber-400/40 text-xs text-amber-100 space-y-1"
+            >
+              <div className="font-extrabold text-amber-300 uppercase tracking-wide text-[11px]">
+                {isId ? 'Settlement RP Ranked Dijeda' : 'Ranked RP Settlement Paused'}
+              </div>
+              <p className="text-[11px] leading-relaxed text-amber-100/90">
+                {result.rankedSettlementNote ||
+                  (isId
+                    ? 'Skor akhir tersimpan, tetapi perubahan RP Ranked membutuhkan verifikasi fisika tembakan di server.'
+                    : 'Match finished, but Ranked RP changes require server-side shot physics verification.')}
+              </p>
+            </div>
+          ) : (
+            result.isRanked &&
+            typeof result.newRankPoints === 'number' && (
+              <div className="p-3 rounded-2xl neu-inset border border-amber-400/35 flex items-center justify-between gap-3">
+                <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
+                <div className="text-right font-mono-tabular">
+                  <div className="text-[10px] uppercase tracking-wider text-[#a69a87] font-bold">
+                    {t(language, 'rankDeltaLabel')}
+                  </div>
+                  <div
+                    className={`text-sm font-black ${
+                      rankDelta >= 0 ? 'text-amber-300' : 'text-red-400'
+                    }`}
+                  >
+                    {rankDelta >= 0 ? `+${rankDelta}` : `${rankDelta}`} RP
+                  </div>
                 </div>
               </div>
-            </div>
+            )
           )}
 
           {/* Players / Teams Comparison */}

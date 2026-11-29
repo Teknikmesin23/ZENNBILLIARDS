@@ -125,6 +125,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
   };
 
   const handleJoinQueue = async () => {
+    if (phase === 'searching' || startingBot) return;
     audioEngine.playClick();
     setErrorMsg(null);
     setUnavailableReason(null);
@@ -199,6 +200,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
   };
 
   const handleStartBotMatch = async () => {
+    if (startingBot) return;
     audioEngine.playClick();
     setStartingBot(true);
     setErrorMsg(null);
@@ -338,11 +340,18 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
 
               <div className="p-3.5 rounded-xl neu-inset text-xs text-zinc-300 leading-relaxed flex items-start gap-2.5">
                 <Shield className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  {isId
-                    ? `Pencarian dimulai di tier ${currentRank.tier} lalu diperluas ke tier terdekat. Jika tidak ada pemain online, Bot berlabel jelas akan disiapkan sesuai tier Anda.`
-                    : `Matchmaking searches ${currentRank.tier} tier first before expanding to adjacent divisions. If no online player is available, a clearly labeled tier Bot is offered.`}
-                </span>
+                <div className="space-y-1">
+                  <p>
+                    {isId
+                      ? `Pencarian dimulai di tier ${currentRank.tier} lalu diperluas ke tier terdekat. Jika tidak ada pemain online, Bot berlabel jelas akan disiapkan sesuai tier Anda.`
+                      : `Matchmaking searches ${currentRank.tier} tier first before expanding to adjacent divisions. If no online player is available, a clearly labeled tier Bot is offered.`}
+                  </p>
+                  <p className="text-[11px] text-amber-300/90 font-medium">
+                    {isId
+                      ? 'Perubahan poin RP Ranked otomatis dijeda hingga verifikasi fisika tembakan di sisi server aktif.'
+                      : 'Ranked RP point updates remain paused until server-side shot physics verification is enabled.'}
+                  </p>
+                </div>
               </div>
             </div>
           )}

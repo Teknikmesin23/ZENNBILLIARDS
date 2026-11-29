@@ -11,10 +11,12 @@ import { PrivateRoomModal, type RoomStateView } from './components/PrivateRoomMo
 import { ProfileModal, type SaveProfilePayload } from './components/ProfileModal.tsx';
 import { QuickMatchModal } from './components/QuickMatchModal.tsx';
 import { RankedMatchModal } from './components/RankedMatchModal.tsx';
+import { RankPromotionModal, type TierClaimResult } from './components/RankPromotionModal.tsx';
 import { RankTiersModal } from './components/RankTiersModal.tsx';
 import { SettingsModal } from './components/SettingsModal.tsx';
 import { ShopModal } from './components/ShopModal.tsx';
 import { SplashScreen } from './components/SplashScreen.tsx';
+import { detectRankPromotionTransition, type RankPromotionTransition } from './game/backgrounds.ts';
 import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from './game/constants.ts';
 import { generateRandomPlayerId } from './game/playerId.ts';
 import { computeQuickMatchClientSettlement } from './game/quickMatchAi.ts';
@@ -30,6 +32,7 @@ import type {
   UserSettings,
 } from './game/types.ts';
 import {
+  applyLocalEquipBackground,
   applyLocalTierRewardClaim,
   clearStoredGuestSession,
   loadLocalSettings,
@@ -41,6 +44,7 @@ import { audioEngine } from './services/audio.ts';
 import {
   claimTierRewardViaSupabase,
   DEFAULT_SETTINGS,
+  equipProfileBackgroundViaSupabase,
   equipShopItemViaSupabase,
   loadSupabaseSettings,
   logoutSupabase,
@@ -137,6 +141,9 @@ export function AppContent() {
 
   const [settings, setSettings] = useState<UserSettings>(() => loadLocalSettings(DEFAULT_SETTINGS));
   const [modal, setModal] = useState<ActiveModal>(null);
+  const [profileInitialTab, setProfileInitialTab] = useState<'stats' | 'customize'>('stats');
+  const [promotionBanner, setPromotionBanner] = useState<RankPromotionTransition | null>(null);
+  const lastObservedRankRef = useRef<number | null>(null);
   const [practiceInitialSubMode, setPracticeInitialSubMode] = useState<PracticeSubMode>('vs_ai');
   const [shopTab, setShopTab] = useState<ShopItemDef['category']>('cue');
   const [practiceConfig, setPracticeConfig] = useState<PracticeLaunchConfig>({
@@ -227,6 +234,8 @@ export function AppContent() {
         setSettings(localSet);
       }
 
+      lastObservedRankRef.current = syncedProfile.rankPoints ?? 0;
+      setPromotionBanner(null);
       setProfile(syncedProfile);
       setScreen('menu');
 
@@ -353,16 +362,17 @@ export function AppContent() {
   );
 
   const handleClaimTierReward = useCallback(
-    async (tier: RankTier) => {
+    async (tier: RankTier): Promise<TierClaimResult> => {
       const cur = profileRef.current;
-      if (!cur) return;
+      if (!cur) return { ok: false, error: 'Profile unavailable' };
 
       if (isSupabaseAccount) {
         const res = await claimTierRewardViaSupabase(tier, cur);
         if (res.ok) {
           setProfile(res.profile);
+          return { ok: true, unlockedBackgroundId: res.reward.backgroundId };
         }
-        return;
+        return { ok: false, error: res.error };
       }
 
       const localRes = applyLocalTierRewardClaim(cur, tier);
@@ -371,7 +381,37 @@ export function AppContent() {
         if (token) {
           saveStoredGuestSession(token, localRes.profile);
         }
+        return { ok: true, unlockedBackgroundId: localRes.reward.backgroundId };
       }
+      return { ok: false, error: localRes.error };
+    },
+    [isSupabaseAccount, token],
+  );
+
+  const handleEquipBackground = useCallback(
+    async (backgroundId: string): Promise<{ ok: boolean; error?: string }> => {
+      const cur = profileRef.current;
+      if (!cur) return { ok: false, error: 'Profile unavailable' };
+
+      if (isSupabaseAccount) {
+        const res = await equipProfileBackgroundViaSupabase(backgroundId, cur);
+        if (res.ok) {
+          setProfile(res.profile);
+          return { ok: true };
+        }
+        return { ok: false, error: res.error };
+      }
+
+      const localRes = applyLocalEquipBackground(cur, backgroundId);
+      if (localRes.ok) {
+        setProfile(localRes.profile);
+        if (token) saveStoredGuestSession(token, localRes.profile);
+        if (localRes.profile.uid.startsWith('local_guest_')) {
+          saveStoredLocalGuestProfile(localRes.profile);
+        }
+        return { ok: true };
+      }
+      return { ok: false, error: localRes.error };
     },
     [isSupabaseAccount, token],
   );
@@ -476,6 +516,8 @@ export function AppContent() {
     }
     setToken('');
     setIsSupabaseAccount(false);
+    lastObservedRankRef.current = null;
+    setPromotionBanner(null);
     setProfile(null);
     setActiveOnlineMatch(null);
     setRoom(null);
@@ -512,6 +554,12 @@ export function AppContent() {
           setActiveOnlineMatch(nextMatch);
         }}
         onProfileUpdate={(next) => {
+          const prevPoints = lastObservedRankRef.current;
+          const transition = detectRankPromotionTransition(prevPoints, next.rankPoints);
+          lastObservedRankRef.current = next.rankPoints ?? 0;
+          if (transition) {
+            setPromotionBanner(transition);
+          }
           setProfile(next);
           if (!isSupabaseAccount && token) {
             saveStoredGuestSession(token, next);
@@ -582,7 +630,10 @@ export function AppContent() {
           setModal('shop');
         }}
         onOpenLeaderboard={() => setModal('leaderboard')}
-        onOpenProfile={() => setModal('profile')}
+        onOpenProfile={() => {
+          setProfileInitialTab('stats');
+          setModal('profile');
+        }}
         onOpenSettings={() => setModal('settings')}
         onOpenDailyReward={() => setModal('daily_reward')}
         onOpenRankTiers={() => setModal('rank')}
@@ -754,7 +805,9 @@ export function AppContent() {
           language={settings.language}
           token={token}
           isSupabaseAccount={isSupabaseAccount}
+          initialTab={profileInitialTab}
           onSaveProfile={handleSaveProfile}
+          onEquipBackground={handleEquipBackground}
           onOpenRankTiers={() => setModal('rank')}
           onClose={() => setModal(null)}
         />
@@ -766,7 +819,10 @@ export function AppContent() {
           settings={settings}
           isSupabaseAccount={isSupabaseAccount}
           onUpdateSettings={handleUpdateSettings}
-          onEditProfile={() => setModal('profile')}
+          onEditProfile={() => {
+            setProfileInitialTab('customize');
+            setModal('profile');
+          }}
           onLogout={handleLogout}
           onClose={() => setModal(null)}
         />
@@ -795,9 +851,26 @@ export function AppContent() {
           isSupabaseAccount={isSupabaseAccount}
           onClaimTierReward={handleClaimTierReward}
           onEquipTierLoadout={handleEquipTierLoadout}
+          onEquipBackground={handleEquipBackground}
           onOpenRanked={() => setModal('ranked')}
           onOpenLeaderboard={() => setModal('leaderboard')}
           onClose={() => setModal(null)}
+        />
+      )}
+
+      {promotionBanner && (
+        <RankPromotionModal
+          transition={promotionBanner}
+          profile={profile}
+          language={settings.language}
+          onClaimTierReward={handleClaimTierReward}
+          onEquipBackground={handleEquipBackground}
+          onViewCollection={() => {
+            setPromotionBanner(null);
+            setProfileInitialTab('customize');
+            setModal('profile');
+          }}
+          onClose={() => setPromotionBanner(null)}
         />
       )}
     </>

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, BarChart3, Camera, Check, Copy, ImagePlus, Trash2, X, ZoomIn } from 'lucide-react';
+import { Award, BarChart3, Camera, Check, Copy, Eye, ImagePlus, Layers, Lock, Sparkles, Trash2, X, ZoomIn } from 'lucide-react';
 import {
   AVATAR_EXPORT_SIZE,
   computeSquareCropRect,
@@ -8,6 +8,12 @@ import {
   MAX_AVATAR_DATA_URL_LENGTH,
   validateAvatarUploadFile,
 } from '../game/avatarCrop.ts';
+import {
+  getProfileBackground,
+  normalizeOwnedBackgrounds,
+  PROFILE_BACKGROUNDS,
+  resolveEquippedBackground,
+} from '../game/backgrounds.ts';
 import { AVATAR_ASSETS, SHOP_CATALOG } from '../game/constants.ts';
 import { formatPlayerId, stripPlayerId } from '../game/playerId.ts';
 import { normalizePlayerStats } from '../game/rank.ts';
@@ -16,6 +22,7 @@ import { audioEngine } from '../services/audio.ts';
 import { fetchSupabaseMatchHistory } from '../services/supabase.ts';
 import { t, type Language } from '../services/i18n.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
+import { ProfileBackgroundLayer } from './ProfileBackgroundLayer.tsx';
 import { RankBadge } from './RankBadge.tsx';
 import { isTierAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
 
@@ -44,7 +51,9 @@ interface ProfileModalProps {
   language?: Language;
   token: string;
   isSupabaseAccount?: boolean;
+  initialTab?: 'stats' | 'customize';
   onSaveProfile: (payload: SaveProfilePayload) => Promise<void>;
+  onEquipBackground?: (backgroundId: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenRankTiers?: () => void;
   onClose: () => void;
 }
@@ -55,12 +64,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   profile,
   language = 'en',
   isSupabaseAccount = false,
+  initialTab = 'stats',
   onSaveProfile,
+  onEquipBackground,
   onOpenRankTiers,
   onClose,
 }) => {
   const isId = language === 'id';
-  const [activeTab, setActiveTab] = useState<'stats' | 'customize'>('stats');
+  const [activeTab, setActiveTab] = useState<'stats' | 'customize'>(initialTab);
   const [username, setUsername] = useState(profile.username);
   const [avatar, setAvatar] = useState(profile.avatar);
   const [frame, setFrame] = useState(profile.frame);
@@ -74,6 +85,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [history, setHistory] = useState<MatchHistoryItem[]>([]);
   const [copiedId, setCopiedId] = useState(false);
+  const [previewBackgroundId, setPreviewBackgroundId] = useState<string | null>(null);
+  const [equippingBgId, setEquippingBgId] = useState<string | null>(null);
+  const [bgFeedback, setBgFeedback] = useState<{ type: 'error' | 'ok'; message: string } | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   // Interactive circular cropper state
   const [cropSourceUrl, setCropSourceUrl] = useState<string | null>(null);
@@ -118,12 +136,40 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const stats = normalizePlayerStats(profile.stats);
+  const ownedBackgrounds = normalizeOwnedBackgrounds(profile.ownedBackgrounds);
+  const activeBackgroundId = resolveEquippedBackground(profile.equippedBackground, ownedBackgrounds);
+  const displayedBackgroundId = previewBackgroundId || activeBackgroundId;
+  const displayedBgDef = getProfileBackground(displayedBackgroundId);
   const ownedAvatars = SHOP_CATALOG.filter(
     (i) => i.category === 'avatar' && profile.ownedItems.includes(i.id),
   );
   const ownedFrames = SHOP_CATALOG.filter(
     (i) => i.category === 'frame' && profile.ownedItems.includes(i.id),
   );
+
+  const handleEquipBg = async (bgId: string) => {
+    if (!onEquipBackground || equippingBgId) return;
+    audioEngine.playClick();
+    setBgFeedback(null);
+    setEquippingBgId(bgId);
+    try {
+      const res = await onEquipBackground(bgId);
+      if (!res.ok) {
+        setBgFeedback({
+          type: 'error',
+          message: res.error || (isId ? 'Gagal memasang background.' : 'Failed to equip background.'),
+        });
+      } else {
+        setPreviewBackgroundId(null);
+        setBgFeedback({
+          type: 'ok',
+          message: isId ? 'Background profil diperbarui.' : 'Profile background updated.',
+        });
+      }
+    } finally {
+      setEquippingBgId(null);
+    }
+  };
 
   const handleCopyId = async () => {
     audioEngine.playClick();
@@ -317,8 +363,37 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         {/* Scrollable Content Body */}
         <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
           {/* Redesigned Luxury Player Dossier Header */}
-          <div className="rounded-2xl border border-white/12 bg-gradient-to-br from-[#1b1e2a]/90 via-[#12141c]/95 to-[#0b0d12]/98 p-4 sm:p-5 shadow-inner">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div
+            data-testid="profile-dossier-card"
+            className="relative overflow-hidden rounded-2xl border border-white/14 p-4 sm:p-5 shadow-inner"
+          >
+            <ProfileBackgroundLayer
+              backgroundId={displayedBackgroundId}
+              variant="card"
+              scrim
+              className="absolute inset-0 rounded-2xl"
+            />
+            {previewBackgroundId && (
+              <div className="relative z-10 mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-black/60 border border-amber-300/40 px-3 py-1.5 text-[11px]">
+                <span className="font-bold text-amber-200 flex items-center gap-1.5 min-w-0">
+                  <Eye className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span className="truncate">
+                    {t(language, 'bgPreviewingBadge')}: {isId ? displayedBgDef.nameId : displayedBgDef.nameEn}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    audioEngine.playClick();
+                    setPreviewBackgroundId(null);
+                  }}
+                  className="text-amber-300 hover:text-amber-200 font-black cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  {t(language, 'bgStopPreviewBtn')}
+                </button>
+              </div>
+            )}
+            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-center gap-4 min-w-0">
                 <PlayerAvatar
                   avatarId={avatar}
@@ -329,21 +404,21 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 />
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-display text-xl font-black text-[#f8f5ee] truncate">
+                    <span className="font-display text-xl font-black text-[#f8f5ee] truncate drop-shadow-sm">
                       {username || profile.username}
                     </span>
-                    <span className="px-2 py-0.5 rounded-md bg-amber-400/15 border border-amber-300/35 text-[10px] font-mono-tabular font-black text-amber-300">
+                    <span className="px-2 py-0.5 rounded-md bg-black/50 border border-amber-300/40 text-[10px] font-mono-tabular font-black text-amber-300">
                       LV.{profile.level}
                     </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-mono-tabular font-bold text-[#d7c6a5]">
+                    <span className="text-xs font-mono-tabular font-bold text-[#e2d6be] drop-shadow-sm">
                       {t(language, 'playerIdLabel')}: <span className="text-amber-300">{formatPlayerId(profile.playerId)}</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => void handleCopyId()}
-                      className="px-2 py-0.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-[11px] font-bold text-[#f4f1ea] flex items-center gap-1 cursor-pointer transition-colors"
+                      className="px-2 py-0.5 rounded-md bg-black/45 hover:bg-black/65 border border-white/15 text-[11px] font-bold text-[#f4f1ea] flex items-center gap-1 cursor-pointer transition-colors"
                     >
                       {copiedId ? <Check className="w-3 h-3 text-amber-300" /> : <Copy className="w-3 h-3" />}
                       <span>{copiedId ? t(language, 'copied') : t(language, 'copyId')}</span>
@@ -359,7 +434,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           audioEngine.playClick();
                           onOpenRankTiers();
                         }}
-                        className="px-2.5 py-1 rounded-lg bg-amber-400/12 hover:bg-amber-400/20 border border-amber-300/35 text-[11px] font-bold text-amber-200 flex items-center gap-1 cursor-pointer transition-colors"
+                        className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-amber-400/20 border border-amber-300/40 text-[11px] font-bold text-amber-200 flex items-center gap-1 cursor-pointer transition-colors"
                       >
                         <Award className="w-3.5 h-3.5 text-amber-300" />
                         <span>{t(language, 'viewRankTiers')}</span>
@@ -706,6 +781,150 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       />
                       <span className="truncate">{item.name}</span>
                     </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Profile Background Collection (7 Tiers) */}
+            <div data-testid="profile-backgrounds-section" className="p-4 rounded-2xl neu-inset space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-[#f4e8ce]">
+                    <Layers className="w-3.5 h-3.5 text-amber-400" />
+                    <span>{t(language, 'profileBackgroundsTitle')}</span>
+                  </span>
+                  <p className="text-[11px] text-[#a69a87] mt-0.5">{t(language, 'profileBackgroundsDesc')}</p>
+                </div>
+                <span className="text-[11px] font-mono-tabular font-bold text-amber-300">
+                  {ownedBackgrounds.length}/{PROFILE_BACKGROUNDS.length}
+                </span>
+              </div>
+
+              {bgFeedback && (
+                <div
+                  data-testid="bg-collection-feedback"
+                  className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                    bgFeedback.type === 'error'
+                      ? 'bg-red-500/12 border-red-400/35 text-red-200'
+                      : 'bg-emerald-500/12 border-emerald-400/35 text-emerald-200'
+                  }`}
+                >
+                  {bgFeedback.message}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {PROFILE_BACKGROUNDS.map((bg) => {
+                  const isOwned = ownedBackgrounds.includes(bg.id);
+                  const isEquipped = activeBackgroundId === bg.id;
+                  const isPreviewing = previewBackgroundId === bg.id;
+
+                  return (
+                    <div
+                      key={bg.id}
+                      data-testid={`bg-card-${bg.id}`}
+                      data-owned={isOwned ? 'true' : 'false'}
+                      data-equipped={isEquipped ? 'true' : 'false'}
+                      className={`rounded-xl border p-2.5 flex flex-col justify-between gap-2.5 transition-colors ${
+                        isEquipped
+                          ? 'bg-amber-400/[0.08] border-amber-300/65'
+                          : isPreviewing
+                            ? 'bg-sky-400/[0.08] border-sky-300/60'
+                            : isOwned
+                              ? 'bg-white/[0.03] border-white/14'
+                              : 'bg-black/35 border-white/8 opacity-85'
+                      }`}
+                    >
+                      {/* Visual Swatch Preview */}
+                      <div className="relative h-20 rounded-xl overflow-hidden border border-white/12 p-2.5 flex flex-col justify-between">
+                        <ProfileBackgroundLayer
+                          backgroundId={bg.id}
+                          variant="swatch"
+                          scrim
+                          className="absolute inset-0 rounded-xl"
+                        />
+                        <div className="relative z-10 flex items-center justify-between gap-1.5">
+                          <span className="px-2 py-0.5 rounded bg-black/55 border border-white/15 text-[10px] font-bold text-[#f8f5ee]">
+                            {bg.tierLabel}
+                          </span>
+                          {isEquipped ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-400 text-[#090a0d] text-[10px] font-black uppercase tracking-wider">
+                              {t(language, 'bgActiveBadge')}
+                            </span>
+                          ) : isPreviewing ? (
+                            <span className="px-2 py-0.5 rounded bg-sky-400 text-[#090a0d] text-[10px] font-black uppercase tracking-wider">
+                              {t(language, 'bgPreviewingBadge')}
+                            </span>
+                          ) : isOwned ? (
+                            <span className="px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[10px] font-bold">
+                              {t(language, 'bgOwnedBadge')}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-black/60 border border-white/15 text-zinc-300 text-[10px] font-semibold inline-flex items-center gap-1">
+                              <Lock className="w-2.5 h-2.5" />
+                              <span>{bg.unlockTier}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="relative z-10 flex items-center justify-between gap-2">
+                          <span className="font-display text-sm font-black text-white truncate drop-shadow-sm">
+                            {isId ? bg.nameId : bg.nameEn}
+                          </span>
+                          <span className="text-[10px] font-semibold text-amber-200 shrink-0 drop-shadow-sm">
+                            {isId ? bg.effectLabelId : bg.effectLabelEn}
+                          </span>
+                        </div>
+                      </div>
+
+                      <p className="text-[11px] text-[#b4a996] leading-snug line-clamp-2">
+                        {isId ? bg.subtitleId : bg.subtitleEn}
+                      </p>
+
+                      {/* Action Row */}
+                      <div className="flex items-center gap-2 pt-1 border-t border-white/8">
+                        <button
+                          type="button"
+                          data-testid={`preview-bg-${bg.id}`}
+                          onClick={() => {
+                            audioEngine.playClick();
+                            setPreviewBackgroundId((cur) => (cur === bg.id ? null : bg.id));
+                          }}
+                          className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                            isPreviewing
+                              ? 'bg-sky-500/20 border border-sky-400/50 text-sky-200'
+                              : 'bg-white/[0.05] hover:bg-white/[0.1] border border-white/12 text-zinc-200'
+                          }`}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{isPreviewing ? t(language, 'bgStopPreviewBtn') : t(language, 'bgPreviewBtn')}</span>
+                        </button>
+
+                        {isOwned ? (
+                          <button
+                            type="button"
+                            data-testid={`equip-bg-${bg.id}`}
+                            disabled={isEquipped || !onEquipBackground || equippingBgId === bg.id}
+                            onClick={() => void handleEquipBg(bg.id)}
+                            className={`flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 ${
+                              isEquipped
+                                ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 cursor-default'
+                                : 'neu-btn-gold cursor-pointer disabled:opacity-60'
+                            }`}
+                          >
+                            {isEquipped ? <Check className="w-3.5 h-3.5" /> : <Sparkles className="w-3.5 h-3.5" />}
+                            <span>{isEquipped ? t(language, 'bgEquippedBtn') : t(language, 'bgEquipBtn')}</span>
+                          </button>
+                        ) : (
+                          <span className="flex-1 py-1.5 px-2.5 rounded-lg bg-black/35 border border-white/10 text-zinc-400 text-[11px] font-semibold flex items-center justify-center gap-1">
+                            <Lock className="w-3 h-3" />
+                            <span>
+                              {t(language, 'bgLockedTier')} {bg.unlockTier}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   );
                 })}
               </div>

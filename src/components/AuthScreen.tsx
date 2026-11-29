@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { AlertCircle, ArrowRightIcon, Lock, MailIcon, RefreshCw, UserIcon } from 'lucide-react';
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button.tsx';
@@ -59,6 +59,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     preferredName?: string;
     detail: string;
   } | null>(null);
+  const pendingPreferredNameRef = useRef<string | undefined>(undefined);
 
   const isId = language === 'id';
 
@@ -88,8 +89,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const completeSupabaseSignIn = useCallback(
     async (user: User, accessToken: string, preferredName?: string) => {
+      const effectivePreferred = preferredName ?? pendingPreferredNameRef.current;
       try {
-        const profile = await syncSupabaseUserProfile(user, preferredName);
+        const profile = await syncSupabaseUserProfile(user, effectivePreferred);
+        pendingPreferredNameRef.current = undefined;
         setPendingSync(null);
         setError(null);
         onAuthenticated(accessToken, profile, true);
@@ -97,7 +100,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setPendingSync({
           user,
           accessToken,
-          preferredName,
+          preferredName: effectivePreferred,
           detail: formatProfileSyncDetail(syncErr),
         });
       }
@@ -236,6 +239,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     audioEngine.unlock();
     audioEngine.playClick();
     setError(null);
@@ -264,18 +268,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       } else if (mode === 'register') {
         if (password.length < 6) {
           setError(isId ? 'Kata sandi minimal 6 karakter.' : 'Password must be at least 6 characters.');
-          setLoading(false);
           return;
         }
         const preferred = username.trim() || undefined;
+        pendingPreferredNameRef.current = preferred;
         const result = await registerWithEmail(email.trim(), password, preferred);
         if (result.needsEmailConfirmation) {
+          pendingPreferredNameRef.current = undefined;
           setInfo(t(language, 'emailConfirmSent'));
           setMode('login');
         } else if (result.user && result.session?.access_token) {
           await completeSupabaseSignIn(result.user, result.session.access_token, preferred);
         }
       } else {
+        pendingPreferredNameRef.current = undefined;
         await loginWithEmail(email.trim(), password);
         const session = await refreshSupabaseSession();
         if (session?.user && session.access_token) {
@@ -283,6 +289,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         }
       }
     } catch (err: unknown) {
+      pendingPreferredNameRef.current = undefined;
       setError(getSupabaseAuthErrorMessage(err, language));
     } finally {
       setLoading(false);
@@ -290,6 +297,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   };
 
   const handleGuest = async () => {
+    if (loading) return;
     audioEngine.unlock();
     audioEngine.playClick();
     setError(null);
@@ -297,6 +305,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     setLoading(true);
 
     const preferred = guestName.trim() || undefined;
+    pendingPreferredNameRef.current = preferred;
     clearStoredGuestSession();
 
     try {
@@ -309,6 +318,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             await completeSupabaseSignIn(anonUser, session.access_token, preferred);
             return;
           }
+          pendingPreferredNameRef.current = undefined;
           setError(
             isId
               ? 'Sesi Guest Supabase tidak berhasil dibuat. Silakan coba lagi.'
@@ -316,12 +326,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           );
           return;
         } catch (supaErr: unknown) {
+          pendingPreferredNameRef.current = undefined;
           setError(getSupabaseAuthErrorMessage(supaErr, language));
           return;
         }
       }
 
       // 2. Fallback only when Supabase env vars are not yet configured in preview
+      pendingPreferredNameRef.current = undefined;
       const localGuest = createLocalGuestProfile(preferred);
       onAuthenticated('', localGuest, false);
     } finally {

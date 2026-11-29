@@ -3,12 +3,34 @@
 -- game_rooms, game_room_players, friend_requests, match_results).
 -- Does NOT drop, reset, or recreate existing tables or data.
 
--- 1. Safely extend existing game_rooms table if match_id / updated_at are absent
+-- 1. Safely extend existing game_rooms & match_results tables (additive, never alter UUID match_results.match_id)
 ALTER TABLE IF EXISTS public.game_rooms
   ADD COLUMN IF NOT EXISTS match_id text;
 
 ALTER TABLE IF EXISTS public.game_rooms
   ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+ALTER TABLE IF EXISTS public.match_results
+  ADD COLUMN IF NOT EXISTS app_match_id text;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_match_results_app_match_player
+  ON public.match_results (app_match_id, player_id)
+  WHERE app_match_id IS NOT NULL;
+
+-- 1b. Additive Profile Background Collection, Highest RP & Tier Reward Claim Tracking
+ALTER TABLE IF EXISTS public.profiles
+  ADD COLUMN IF NOT EXISTS active_background text NOT NULL DEFAULT 'bg_starter',
+  ADD COLUMN IF NOT EXISTS owned_backgrounds text[] NOT NULL DEFAULT ARRAY['bg_starter']::text[],
+  ADD COLUMN IF NOT EXISTS highest_rank_points integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS claimed_tier_rewards text[] NOT NULL DEFAULT '{}'::text[];
+
+CREATE TABLE IF NOT EXISTS public.profile_background_claims (
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  background_id text NOT NULL,
+  source_tier text,
+  claimed_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, background_id)
+);
 
 -- 2. Authoritative Synchronized Match State Table (Private Room, Quick Match & Ranked)
 CREATE TABLE IF NOT EXISTS public.game_match_states (
@@ -41,10 +63,14 @@ CREATE TABLE IF NOT EXISTS public.game_match_states (
   rematch_expires_at bigint,
   rematch_next_match_id text,
   settled_uids uuid[] NOT NULL DEFAULT '{}'::uuid[],
+  server_verified boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now(),
   ended_at timestamptz,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE IF EXISTS public.game_match_states
+  ADD COLUMN IF NOT EXISTS server_verified boolean NOT NULL DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS idx_game_match_states_room
   ON public.game_match_states (room_id);
@@ -64,10 +90,18 @@ CREATE TABLE IF NOT EXISTS public.matchmaking_queue (
     CHECK (status IN ('waiting', 'matched', 'cancelled', 'bot_fallback')),
   matched_match_id text,
   matched_opponent_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  payload_balls jsonb NOT NULL DEFAULT '[]'::jsonb,
+  payload_rules jsonb NOT NULL DEFAULT '{}'::jsonb,
   heartbeat_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL DEFAULT (now() + interval '3 minutes'),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE IF EXISTS public.matchmaking_queue
+  ADD COLUMN IF NOT EXISTS payload_balls jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE IF EXISTS public.matchmaking_queue
+  ADD COLUMN IF NOT EXISTS payload_rules jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 CREATE INDEX IF NOT EXISTS idx_matchmaking_queue_lookup
   ON public.matchmaking_queue (queue_mode, ball_mode, stake, status, heartbeat_at);
@@ -143,15 +177,23 @@ BEGIN
     NEW.rank_points := 0;
     NEW.rank_tier := 'Silver';
     NEW.rank_division := 'I';
+    NEW.highest_rank_points := 0;
+    NEW.active_background := 'bg_starter';
+    NEW.owned_backgrounds := ARRAY['bg_starter']::text[];
+    NEW.claimed_tier_rewards := '{}'::text[];
     RETURN NEW;
   END IF;
 
-  -- Direct client updates can change display_name or avatar_url only, never rank fields
+  -- Direct client updates can change display_name or avatar_url only, never rank/reward/background fields
   NEW.user_id := OLD.user_id;
   NEW.player_id := OLD.player_id;
   NEW.rank_points := OLD.rank_points;
   NEW.rank_tier := OLD.rank_tier;
   NEW.rank_division := OLD.rank_division;
+  NEW.highest_rank_points := OLD.highest_rank_points;
+  NEW.active_background := OLD.active_background;
+  NEW.owned_backgrounds := OLD.owned_backgrounds;
+  NEW.claimed_tier_rewards := OLD.claimed_tier_rewards;
   RETURN NEW;
 END;
 $$;
@@ -172,8 +214,8 @@ BEGIN
   END IF;
 
   IF TG_OP = 'INSERT' THEN
-    -- Initial starter wallet bonus only up to 5000 coins on first creation
-    NEW.coins := LEAST(5000, GREATEST(0, COALESCE(NEW.coins, 5000)));
+    -- Initial starter wallet bonus only up to 15000 coins on first creation (existing wallets are never touched)
+    NEW.coins := LEAST(15000, GREATEST(0, COALESCE(NEW.coins, 15000)));
     RETURN NEW;
   END IF;
 
@@ -211,6 +253,26 @@ BEGIN
   NEW.team_format := OLD.team_format;
   NEW.stake := OLD.stake;
   NEW.settled_uids := OLD.settled_uids;
+  NEW.server_verified := OLD.server_verified;
+
+  -- Once completed/cancelled, disallow mutating final outcome fields from clients
+  IF OLD.status IN ('completed', 'cancelled') THEN
+    NEW.status := OLD.status;
+    NEW.winner_id := OLD.winner_id;
+    NEW.win_reason := OLD.win_reason;
+    NEW.ended_at := OLD.ended_at;
+    NEW.current_turn := OLD.current_turn;
+    NEW.seq := OLD.seq;
+    NEW.balls := OLD.balls;
+    NEW.rules := OLD.rules;
+    NEW.last_action := OLD.last_action;
+  ELSIF NEW.status = 'completed' THEN
+    IF NEW.winner_id IS NOT NULL AND NOT (NEW.winner_id = ANY (OLD.participants)) THEN
+      RAISE EXCEPTION 'Winner must be a match participant' USING ERRCODE = '42501';
+    END IF;
+    NEW.ended_at := COALESCE(NEW.ended_at, now());
+  END IF;
+
   NEW.updated_at := now();
   RETURN NEW;
 END;
@@ -222,9 +284,36 @@ CREATE TRIGGER trg_zenn_guard_match_state_immutable
   FOR EACH ROW
   EXECUTE FUNCTION public.zenn_guard_match_state_immutable();
 
+-- Prevent direct client inserts/updates/deletes into match_results outside SECURITY DEFINER RPCs
+CREATE OR REPLACE FUNCTION public.zenn_guard_match_results_direct()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF current_setting('zenn.bypass_guard', true) = '1' OR auth.role() IS DISTINCT FROM 'authenticated' THEN
+    RETURN COALESCE(NEW, OLD);
+  END IF;
+
+  RAISE EXCEPTION 'Direct writes to match_results are forbidden; use settle_online_match_result'
+    USING ERRCODE = '42501';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_zenn_guard_match_results_direct ON public.match_results;
+CREATE TRIGGER trg_zenn_guard_match_results_direct
+  BEFORE INSERT OR UPDATE OR DELETE ON public.match_results
+  FOR EACH ROW
+  EXECUTE FUNCTION public.zenn_guard_match_results_direct();
+
 -- 6. Row Level Security for New Tables
 ALTER TABLE public.game_match_states ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.matchmaking_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profile_background_claims ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Users can view own background claims" ON public.profile_background_claims;
+CREATE POLICY "Users can view own background claims"
+  ON public.profile_background_claims FOR SELECT
+  USING (auth.uid() = user_id);
 
 DROP POLICY IF EXISTS "Participants can view game_match_states" ON public.game_match_states;
 CREATE POLICY "Participants can view game_match_states"
@@ -330,6 +419,15 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'Only the room host can start the match');
   END IF;
 
+  IF v_room.status = 'playing' AND COALESCE(v_room.match_id, '') <> '' THEN
+    RETURN jsonb_build_object(
+      'ok', true,
+      'already_started', true,
+      'match_id', v_room.match_id,
+      'room_id', p_room_id
+    );
+  END IF;
+
   IF v_room.status <> 'waiting' THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Room is not in waiting state');
   END IF;
@@ -363,7 +461,7 @@ BEGIN
   INSERT INTO public.game_match_states (
     match_id, room_id, player_a, player_b, player_a2, player_b2,
     participants, game_mode, ball_mode, team_format, stake,
-    current_turn, status, seq, balls, rules, updated_at
+    current_turn, status, seq, balls, rules, last_action, server_verified, updated_at
   ) VALUES (
     p_match_id,
     p_room_id,
@@ -378,9 +476,16 @@ BEGIN
     COALESCE(v_room.stake, 0),
     'A',
     'active',
-    0,
+    1,
     COALESCE(p_balls, '[]'::jsonb),
     COALESCE(p_rules, '{}'::jsonb),
+    jsonb_build_object(
+      'type', 'init',
+      'actorSlot', 'A',
+      'seq', 1,
+      'timestamp', floor(extract(epoch FROM now()) * 1000)::bigint
+    ),
+    false,
     now()
   )
   ON CONFLICT (match_id) DO UPDATE SET
@@ -447,16 +552,16 @@ BEGIN
 
   -- Clean expired / stale entries whose heartbeat stopped > 35s ago
   DELETE FROM public.matchmaking_queue
-  WHERE status = 'waiting'
-    AND (heartbeat_at < now() - interval '35 seconds' OR expires_at < now());
+  WHERE (status = 'waiting' AND (heartbeat_at < now() - interval '35 seconds' OR expires_at < now()))
+     OR (status = 'matched' AND created_at < now() - interval '15 minutes');
 
   -- Upsert self as waiting cleanly (never match against self)
   INSERT INTO public.matchmaking_queue (
     user_id, queue_mode, ball_mode, stake, rank_points, status,
-    matched_match_id, matched_opponent_id, heartbeat_at, expires_at
+    matched_match_id, matched_opponent_id, payload_balls, payload_rules, heartbeat_at, expires_at
   ) VALUES (
     v_uid, v_mode, v_ball, v_stake, GREATEST(0, COALESCE(v_rp, 0)), 'waiting',
-    NULL, NULL, now(), now() + interval '3 minutes'
+    NULL, NULL, COALESCE(p_balls, '[]'::jsonb), COALESCE(p_rules, '{}'::jsonb), now(), now() + interval '3 minutes'
   )
   ON CONFLICT (user_id) DO UPDATE SET
     queue_mode = EXCLUDED.queue_mode,
@@ -466,6 +571,8 @@ BEGIN
     status = 'waiting',
     matched_match_id = NULL,
     matched_opponent_id = NULL,
+    payload_balls = EXCLUDED.payload_balls,
+    payload_rules = EXCLUDED.payload_rules,
     heartbeat_at = now(),
     expires_at = now() + interval '3 minutes',
     created_at = now();
@@ -517,7 +624,7 @@ BEGIN
   INSERT INTO public.game_match_states (
     match_id, room_id, player_a, player_b,
     participants, game_mode, ball_mode, team_format, stake,
-    current_turn, status, seq, balls, rules, updated_at
+    current_turn, status, seq, balls, rules, last_action, server_verified, updated_at
   ) VALUES (
     v_match_id,
     NULL,
@@ -530,9 +637,16 @@ BEGIN
     v_stake,
     'A',
     'active',
-    0,
-    COALESCE(p_balls, '[]'::jsonb),
-    COALESCE(p_rules, '{}'::jsonb),
+    1,
+    COALESCE(p_balls, v_opp.payload_balls, '[]'::jsonb),
+    COALESCE(p_rules, v_opp.payload_rules, '{}'::jsonb),
+    jsonb_build_object(
+      'type', 'init',
+      'actorSlot', 'A',
+      'seq', 1,
+      'timestamp', floor(extract(epoch FROM now()) * 1000)::bigint
+    ),
+    false,
     now()
   );
 
@@ -570,10 +684,18 @@ AS $$
 DECLARE
   v_uid uuid := auth.uid();
   v_row public.matchmaking_queue%ROWTYPE;
+  v_opp public.matchmaking_queue%ROWTYPE;
+  v_tier_idx integer := 0;
+  v_wait_sec numeric := 0;
+  v_match_id text;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Not authenticated');
   END IF;
+
+  DELETE FROM public.matchmaking_queue
+  WHERE status = 'waiting'
+    AND (heartbeat_at < now() - interval '35 seconds' OR expires_at < now());
 
   SELECT * INTO v_row
   FROM public.matchmaking_queue
@@ -597,6 +719,94 @@ BEGIN
     SET heartbeat_at = now(),
         expires_at = now() + interval '3 minutes'
   WHERE user_id = v_uid;
+
+  -- Also try pairing on heartbeat so adjacent-tier expansion at >=6s matches waiting players
+  v_wait_sec := EXTRACT(EPOCH FROM (now() - v_row.created_at));
+  IF v_row.queue_mode = 'ranked' THEN
+    SELECT public.zenn_tier_index((SELECT tier FROM public.zenn_rank_info_for_points(v_row.rank_points))) INTO v_tier_idx;
+    SELECT q.* INTO v_opp
+    FROM public.matchmaking_queue q
+    WHERE q.user_id <> v_uid
+      AND q.queue_mode = 'ranked'
+      AND q.ball_mode = v_row.ball_mode
+      AND q.status = 'waiting'
+      AND q.heartbeat_at >= now() - interval '30 seconds'
+      AND ABS(
+        public.zenn_tier_index((SELECT tier FROM public.zenn_rank_info_for_points(q.rank_points))) - v_tier_idx
+      ) <= CASE WHEN GREATEST(v_wait_sec, EXTRACT(EPOCH FROM (now() - q.created_at))) >= 6 THEN 1 ELSE 0 END
+    ORDER BY
+      ABS(q.rank_points - v_row.rank_points) ASC,
+      q.created_at ASC
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED;
+  ELSE
+    SELECT q.* INTO v_opp
+    FROM public.matchmaking_queue q
+    WHERE q.user_id <> v_uid
+      AND q.queue_mode = 'quick'
+      AND q.ball_mode = v_row.ball_mode
+      AND q.stake = v_row.stake
+      AND q.status = 'waiting'
+      AND q.heartbeat_at >= now() - interval '30 seconds'
+    ORDER BY q.created_at ASC
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED;
+  END IF;
+
+  IF FOUND THEN
+    v_match_id := (CASE WHEN v_row.queue_mode = 'ranked' THEN 'rk_' ELSE 'qm_' END) || replace(gen_random_uuid()::text, '-', '');
+    PERFORM set_config('zenn.bypass_guard', '1', true);
+
+    INSERT INTO public.game_match_states (
+      match_id, room_id, player_a, player_b,
+      participants, game_mode, ball_mode, team_format, stake,
+      current_turn, status, seq, balls, rules, last_action, server_verified, updated_at
+    ) VALUES (
+      v_match_id,
+      NULL,
+      v_opp.user_id,
+      v_uid,
+      ARRAY[v_opp.user_id, v_uid],
+      CASE WHEN v_row.queue_mode = 'ranked' THEN 'online_ranked' ELSE 'quick_match' END,
+      v_row.ball_mode,
+      '1v1',
+      v_row.stake,
+      'A',
+      'active',
+      1,
+      COALESCE(v_row.payload_balls, v_opp.payload_balls, '[]'::jsonb),
+      COALESCE(v_row.payload_rules, v_opp.payload_rules, '{}'::jsonb),
+      jsonb_build_object(
+        'type', 'init',
+        'actorSlot', 'A',
+        'seq', 1,
+        'timestamp', floor(extract(epoch FROM now()) * 1000)::bigint
+      ),
+      false,
+      now()
+    );
+
+    UPDATE public.matchmaking_queue
+      SET status = 'matched',
+          matched_match_id = v_match_id,
+          matched_opponent_id = v_uid,
+          heartbeat_at = now()
+    WHERE user_id = v_opp.user_id;
+
+    UPDATE public.matchmaking_queue
+      SET status = 'matched',
+          matched_match_id = v_match_id,
+          matched_opponent_id = v_opp.user_id,
+          heartbeat_at = now()
+    WHERE user_id = v_uid;
+
+    RETURN jsonb_build_object(
+      'ok', true,
+      'status', 'matched',
+      'match_id', v_match_id,
+      'opponent_uid', v_opp.user_id
+    );
+  END IF;
 
   RETURN jsonb_build_object('ok', true, 'status', v_row.status);
 END;
@@ -656,7 +866,7 @@ BEGIN
   INSERT INTO public.game_match_states (
     match_id, room_id, player_a, player_b,
     participants, game_mode, ball_mode, team_format, stake,
-    current_turn, status, seq, balls, rules, updated_at
+    current_turn, status, seq, balls, rules, server_verified, updated_at
   ) VALUES (
     p_match_id,
     NULL,
@@ -669,9 +879,10 @@ BEGIN
     v_stake,
     'A',
     'active',
-    0,
+    1,
     COALESCE(p_balls, '[]'::jsonb),
     COALESCE(p_rules, '{}'::jsonb),
+    false,
     now()
   )
   ON CONFLICT (match_id) DO NOTHING;
@@ -712,9 +923,15 @@ DECLARE
   v_new_coins integer := 0;
   v_winner_uid uuid := NULL;
   v_base_loss integer := 12;
+  v_result_uuid uuid;
+  v_opp_type text;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('ok', false, 'error', 'Not authenticated');
+  END IF;
+
+  IF p_winner_slot NOT IN ('A', 'B') THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Invalid winner slot');
   END IF;
 
   SELECT * INTO v_match
@@ -730,16 +947,58 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'error', 'Not a participant of this match');
   END IF;
 
+  IF v_match.status = 'cancelled' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'Match was cancelled');
+  END IF;
+
+  SELECT COALESCE(rank_points, 0) INTO v_old_rp FROM public.profiles WHERE user_id = v_uid;
+  SELECT COALESCE(coins, 0) INTO v_old_coins FROM public.player_wallets WHERE user_id = v_uid;
+
   -- Prevent duplicate settlement for the same user
   IF v_uid = ANY (v_match.settled_uids) THEN
-    SELECT COALESCE(rank_points, 0) INTO v_old_rp FROM public.profiles WHERE user_id = v_uid;
-    SELECT COALESCE(coins, 0) INTO v_old_coins FROM public.player_wallets WHERE user_id = v_uid;
     RETURN jsonb_build_object(
       'ok', true,
       'already_settled', true,
       'rank_points', v_old_rp,
       'coins', v_old_coins,
       'rank_points_delta', 0,
+      'coins_delta', 0
+    );
+  END IF;
+
+  IF p_winner_slot = 'A' THEN v_winner_uid := v_match.player_a;
+  ELSIF p_winner_slot = 'B' THEN v_winner_uid := v_match.player_b;
+  END IF;
+
+  -- Validate recorded match winner & status for PvP matches
+  IF v_match.player_b IS NOT NULL THEN
+    IF v_match.status <> 'completed' THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'Match has not completed yet');
+    END IF;
+    IF v_match.winner_id IS NOT NULL AND v_winner_uid IS DISTINCT FROM v_match.winner_id THEN
+      RETURN jsonb_build_object('ok', false, 'error', 'Winner mismatch against recorded match outcome');
+    END IF;
+  END IF;
+
+  -- Security gate: Ranked RP settlement requires server-verified physics (Edge Function / server referee)
+  IF v_match.game_mode = 'online_ranked' AND COALESCE(v_match.server_verified, false) = false THEN
+    PERFORM set_config('zenn.bypass_guard', '1', true);
+    UPDATE public.game_match_states
+      SET status = 'completed',
+          winner_id = COALESCE(winner_id, v_winner_uid),
+          win_reason = COALESCE(win_reason, p_win_reason),
+          ended_at = COALESCE(ended_at, now()),
+          updated_at = now()
+    WHERE match_id = p_match_id;
+
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'RANKED_SETTLEMENT_UNAVAILABLE',
+      'server_verified', false,
+      'error', 'Ranked RP settlement is paused until server-authoritative physics verification is deployed.',
+      'rank_points', v_old_rp,
+      'rank_points_delta', 0,
+      'coins', v_old_coins,
       'coins_delta', 0
     );
   END IF;
@@ -752,11 +1011,6 @@ BEGIN
     v_opp_uid := v_match.player_a;
   END IF;
 
-  IF p_winner_slot = 'A' THEN v_winner_uid := v_match.player_a;
-  ELSIF p_winner_slot = 'B' THEN v_winner_uid := v_match.player_b;
-  END IF;
-
-  SELECT COALESCE(rank_points, 0) INTO v_old_rp FROM public.profiles WHERE user_id = v_uid;
   SELECT tier INTO v_old_tier FROM public.zenn_rank_info_for_points(v_old_rp);
 
   IF v_match.game_mode = 'online_ranked' THEN
@@ -805,8 +1059,6 @@ BEGIN
   v_rp_delta := v_new_rp - v_old_rp;
   SELECT * INTO v_new_rank FROM public.zenn_rank_info_for_points(v_new_rp);
 
-  SELECT COALESCE(coins, 0) INTO v_old_coins FROM public.player_wallets WHERE user_id = v_uid;
-
   IF v_match.stake > 0 THEN
     IF v_won THEN
       v_coin_delta := CASE WHEN v_match.team_format = '2v2' THEN GREATEST(0, v_match.stake) ELSE v_match.stake END;
@@ -825,7 +1077,8 @@ BEGIN
     UPDATE public.profiles
       SET rank_points = v_new_rp,
           rank_tier = v_new_rank.tier,
-          rank_division = v_new_rank.division
+          rank_division = v_new_rank.division,
+          highest_rank_points = GREATEST(COALESCE(highest_rank_points, 0), v_new_rp)
     WHERE user_id = v_uid;
   END IF;
 
@@ -850,25 +1103,52 @@ BEGIN
     WHERE room_id = v_match.room_id AND status = 'playing';
   END IF;
 
-  INSERT INTO public.match_results (
-    match_id, room_id, player_id, opponent_user_id,
-    ball_mode, game_mode, won, rank_points_change, finished_at
-  ) VALUES (
-    p_match_id,
-    v_match.room_id,
-    v_uid,
-    v_opp_uid,
-    v_match.ball_mode,
-    v_match.game_mode,
-    v_won,
-    v_rp_delta,
-    now()
-  )
-  ON CONFLICT DO NOTHING;
+  -- Generate UUID for match_results.match_id while keeping text p_match_id in app_match_id
+  v_result_uuid := gen_random_uuid();
+  v_opp_type := CASE WHEN p_is_bot OR v_match.player_b IS NULL THEN 'bot' ELSE 'human' END;
+
+  BEGIN
+    INSERT INTO public.match_results (
+      match_id, app_match_id, room_id, player_id, opponent_type, opponent_user_id,
+      ball_mode, game_mode, won, rank_points_change, finished_at
+    ) VALUES (
+      v_result_uuid,
+      p_match_id,
+      v_match.room_id,
+      v_uid,
+      v_opp_type,
+      v_opp_uid,
+      v_match.ball_mode,
+      v_match.game_mode,
+      v_won,
+      v_rp_delta,
+      now()
+    )
+    ON CONFLICT (app_match_id, player_id) WHERE app_match_id IS NOT NULL DO NOTHING;
+  EXCEPTION WHEN check_violation THEN
+    INSERT INTO public.match_results (
+      match_id, app_match_id, room_id, player_id, opponent_type, opponent_user_id,
+      ball_mode, game_mode, won, rank_points_change, finished_at
+    ) VALUES (
+      v_result_uuid,
+      p_match_id,
+      v_match.room_id,
+      v_uid,
+      CASE WHEN v_opp_type = 'bot' THEN 'bot' ELSE 'player' END,
+      v_opp_uid,
+      v_match.ball_mode,
+      v_match.game_mode,
+      v_won,
+      v_rp_delta,
+      now()
+    )
+    ON CONFLICT (app_match_id, player_id) WHERE app_match_id IS NOT NULL DO NOTHING;
+  END;
 
   RETURN jsonb_build_object(
     'ok', true,
     'already_settled', false,
+    'server_verified', COALESCE(v_match.server_verified, false),
     'won', v_won,
     'rank_points', v_new_rp,
     'rank_tier', v_new_rank.tier,
@@ -880,9 +1160,278 @@ BEGIN
 END;
 $$;
 
+-- 9b. Profile Starter State, Background Equip & One-Time Rank Promotion Reward RPCs
+CREATE OR REPLACE FUNCTION public.zenn_is_valid_background_id(p_bg text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+AS $$
+  SELECT COALESCE(p_bg, '') IN (
+    'bg_starter',
+    'bg_silver',
+    'bg_gold',
+    'bg_platinum',
+    'bg_diamond',
+    'bg_master',
+    'bg_grandmaster'
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.ensure_player_starter_state()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_prof public.profiles%ROWTYPE;
+  v_coins integer := 15000;
+  v_owned text[];
+  v_active text;
+  v_peak integer := 0;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'NOT_AUTHENTICATED', 'error', 'Not authenticated');
+  END IF;
+
+  -- Idempotently initialize starter wallet at 15,000 coins ONLY if wallet row does not exist yet
+  INSERT INTO public.player_wallets (user_id, coins)
+  VALUES (v_uid, 15000)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT COALESCE(coins, 15000) INTO v_coins
+  FROM public.player_wallets
+  WHERE user_id = v_uid;
+
+  SELECT * INTO v_prof
+  FROM public.profiles
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object(
+      'ok', true,
+      'coins', v_coins,
+      'active_background', 'bg_starter',
+      'owned_backgrounds', ARRAY['bg_starter']::text[],
+      'highest_rank_points', 0,
+      'claimed_tier_rewards', '{}'::text[]
+    );
+  END IF;
+
+  v_owned := COALESCE(v_prof.owned_backgrounds, '{}'::text[]);
+  IF NOT ('bg_starter' = ANY (v_owned)) THEN
+    v_owned := array_prepend('bg_starter'::text, v_owned);
+  END IF;
+
+  v_active := CASE
+    WHEN public.zenn_is_valid_background_id(v_prof.active_background)
+         AND v_prof.active_background = ANY (v_owned)
+      THEN v_prof.active_background
+    ELSE 'bg_starter'
+  END;
+
+  v_peak := GREATEST(COALESCE(v_prof.highest_rank_points, 0), COALESCE(v_prof.rank_points, 0));
+
+  IF v_owned IS DISTINCT FROM v_prof.owned_backgrounds
+     OR v_active IS DISTINCT FROM v_prof.active_background
+     OR v_peak IS DISTINCT FROM v_prof.highest_rank_points THEN
+    PERFORM set_config('zenn.bypass_guard', '1', true);
+    UPDATE public.profiles
+      SET owned_backgrounds = v_owned,
+          active_background = v_active,
+          highest_rank_points = v_peak
+    WHERE user_id = v_uid;
+  END IF;
+
+  INSERT INTO public.profile_background_claims (user_id, background_id, source_tier)
+  VALUES (v_uid, 'bg_starter', 'Starter')
+  ON CONFLICT (user_id, background_id) DO NOTHING;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'coins', v_coins,
+    'active_background', v_active,
+    'owned_backgrounds', v_owned,
+    'highest_rank_points', v_peak,
+    'claimed_tier_rewards', COALESCE(v_prof.claimed_tier_rewards, '{}'::text[])
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.equip_profile_background(p_background_id text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_prof public.profiles%ROWTYPE;
+  v_owned text[];
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'NOT_AUTHENTICATED', 'error', 'Not authenticated');
+  END IF;
+
+  IF NOT public.zenn_is_valid_background_id(p_background_id) THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'INVALID_BACKGROUND', 'error', 'Invalid profile background ID');
+  END IF;
+
+  SELECT * INTO v_prof
+  FROM public.profiles
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'PROFILE_NOT_FOUND', 'error', 'Player profile not found');
+  END IF;
+
+  v_owned := COALESCE(v_prof.owned_backgrounds, '{}'::text[]);
+  IF NOT ('bg_starter' = ANY (v_owned)) THEN
+    v_owned := array_prepend('bg_starter'::text, v_owned);
+  END IF;
+
+  IF NOT (p_background_id = ANY (v_owned)) THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'BACKGROUND_NOT_OWNED',
+      'error', 'You have not unlocked this profile background yet.'
+    );
+  END IF;
+
+  PERFORM set_config('zenn.bypass_guard', '1', true);
+  UPDATE public.profiles
+    SET owned_backgrounds = v_owned,
+        active_background = p_background_id
+  WHERE user_id = v_uid;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'active_background', p_background_id,
+    'owned_backgrounds', v_owned
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.claim_rank_tier_reward(p_tier text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_uid uuid := auth.uid();
+  v_prof public.profiles%ROWTYPE;
+  v_min_rp integer;
+  v_coins_reward integer;
+  v_bg_id text;
+  v_peak_rp integer := 0;
+  v_claimed text[];
+  v_owned_bgs text[];
+  v_active_bg text;
+  v_new_coins integer := 0;
+BEGIN
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'NOT_AUTHENTICATED', 'error', 'Not authenticated');
+  END IF;
+
+  CASE p_tier
+    WHEN 'Silver' THEN v_min_rp := 0; v_coins_reward := 500; v_bg_id := 'bg_silver';
+    WHEN 'Gold' THEN v_min_rp := 300; v_coins_reward := 1500; v_bg_id := 'bg_gold';
+    WHEN 'Platinum' THEN v_min_rp := 900; v_coins_reward := 3500; v_bg_id := 'bg_platinum';
+    WHEN 'Diamond' THEN v_min_rp := 1900; v_coins_reward := 7000; v_bg_id := 'bg_diamond';
+    WHEN 'Master' THEN v_min_rp := 3150; v_coins_reward := 15000; v_bg_id := 'bg_master';
+    WHEN 'Grandmaster' THEN v_min_rp := 6200; v_coins_reward := 35000; v_bg_id := 'bg_grandmaster';
+    ELSE
+      RETURN jsonb_build_object('ok', false, 'code', 'INVALID_TIER', 'error', 'Invalid rank tier');
+  END CASE;
+
+  SELECT * INTO v_prof
+  FROM public.profiles
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'PROFILE_NOT_FOUND', 'error', 'Player profile not found');
+  END IF;
+
+  v_peak_rp := GREATEST(COALESCE(v_prof.highest_rank_points, 0), COALESCE(v_prof.rank_points, 0));
+  IF v_peak_rp < v_min_rp THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'TIER_NOT_REACHED',
+      'error', 'Rank tier not reached yet.'
+    );
+  END IF;
+
+  v_claimed := COALESCE(v_prof.claimed_tier_rewards, '{}'::text[]);
+  IF p_tier = ANY (v_claimed) THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'code', 'ALREADY_CLAIMED',
+      'error', 'Tier reward has already been claimed.'
+    );
+  END IF;
+
+  v_claimed := array_append(v_claimed, p_tier);
+  v_owned_bgs := COALESCE(v_prof.owned_backgrounds, '{}'::text[]);
+  IF NOT ('bg_starter' = ANY (v_owned_bgs)) THEN
+    v_owned_bgs := array_prepend('bg_starter'::text, v_owned_bgs);
+  END IF;
+  IF NOT (v_bg_id = ANY (v_owned_bgs)) THEN
+    v_owned_bgs := array_append(v_owned_bgs, v_bg_id);
+  END IF;
+
+  v_active_bg := CASE
+    WHEN public.zenn_is_valid_background_id(v_prof.active_background)
+         AND v_prof.active_background = ANY (v_owned_bgs)
+      THEN v_prof.active_background
+    ELSE 'bg_starter'
+  END;
+
+  PERFORM set_config('zenn.bypass_guard', '1', true);
+
+  INSERT INTO public.profile_background_claims (user_id, background_id, source_tier)
+  VALUES (v_uid, v_bg_id, p_tier)
+  ON CONFLICT (user_id, background_id) DO NOTHING;
+
+  UPDATE public.profiles
+    SET claimed_tier_rewards = v_claimed,
+        owned_backgrounds = v_owned_bgs,
+        active_background = v_active_bg,
+        highest_rank_points = v_peak_rp
+  WHERE user_id = v_uid;
+
+  INSERT INTO public.player_wallets (user_id, coins)
+  VALUES (v_uid, 15000)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  UPDATE public.player_wallets
+    SET coins = public.player_wallets.coins + v_coins_reward,
+        updated_at = now()
+  WHERE user_id = v_uid
+  RETURNING coins INTO v_new_coins;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'tier', p_tier,
+    'background_id', v_bg_id,
+    'coins_awarded', v_coins_reward,
+    'coins', v_new_coins,
+    'owned_backgrounds', v_owned_bgs,
+    'active_background', v_active_bg,
+    'claimed_tier_rewards', v_claimed,
+    'highest_rank_points', v_peak_rp
+  );
+END;
+$$;
+
 -- 10. Grants & Safe Realtime Publication Registration
 GRANT SELECT, INSERT, UPDATE ON public.game_match_states TO authenticated;
 GRANT SELECT, DELETE ON public.matchmaking_queue TO authenticated;
+GRANT SELECT ON public.profile_background_claims TO authenticated;
 GRANT EXECUTE ON FUNCTION public.leave_game_room(uuid) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.start_private_room_match(uuid, text, jsonb, jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.join_matchmaking_queue(text, text, integer, jsonb, jsonb) TO authenticated;
@@ -890,6 +1439,9 @@ GRANT EXECUTE ON FUNCTION public.heartbeat_matchmaking_queue(text) TO authentica
 GRANT EXECUTE ON FUNCTION public.leave_matchmaking_queue() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.start_bot_fallback_match(text, text, integer, text, jsonb, jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.settle_online_match_result(text, text, text, integer, integer, boolean) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.ensure_player_starter_state() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.equip_profile_background(text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.claim_rank_tier_reward(text) TO authenticated;
 
 ALTER TABLE IF EXISTS public.game_rooms REPLICA IDENTITY FULL;
 ALTER TABLE IF EXISTS public.game_room_players REPLICA IDENTITY FULL;

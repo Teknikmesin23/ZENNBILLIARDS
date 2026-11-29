@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Bot,
   Clock,
   Coins,
   Crosshair,
@@ -526,24 +527,28 @@ export const GameView: React.FC<GameViewProps> = ({
         const rew = computeMatchRewards(won, onlineMatch.entryFee, myShots);
         const prog = applyXpProgress(curProfile.level, curProfile.xp, rew.xpEarned);
 
-        const optimisticProfile: UserProfile = {
-          ...curProfile,
-          level: prog.level,
-          xp: prog.xp,
-          coins: Math.max(0, curProfile.coins + rew.coinsEarned - onlineMatch.entryFee),
-          rating: Math.max(100, curProfile.rating + delta),
-          matches: curProfile.matches + 1,
-          wins: curProfile.wins + (won ? 1 : 0),
-          losses: curProfile.losses + (won ? 0 : 1),
-          stats: applyCompletedMatchToStats(curProfile.stats, {
-            variant: activeVariant,
-            isRanked: onlineMatch.gameMode === 'online_ranked',
-            isBotOpponent: Boolean(oppMeta.isBot),
-            won,
-          }),
-          updatedAt: new Date().toISOString(),
-        };
-        onProfileUpdateRef.current(optimisticProfile);
+        const isRankedOnline = onlineMatch.gameMode === 'online_ranked';
+
+        if (!isRankedOnline) {
+          const optimisticProfile: UserProfile = {
+            ...curProfile,
+            level: prog.level,
+            xp: prog.xp,
+            coins: Math.max(0, curProfile.coins + rew.coinsEarned - onlineMatch.entryFee),
+            rating: Math.max(100, curProfile.rating + delta),
+            matches: curProfile.matches + 1,
+            wins: curProfile.wins + (won ? 1 : 0),
+            losses: curProfile.losses + (won ? 0 : 1),
+            stats: applyCompletedMatchToStats(curProfile.stats, {
+              variant: activeVariant,
+              isRanked: false,
+              isBotOpponent: Boolean(oppMeta.isBot),
+              won,
+            }),
+            updatedAt: new Date().toISOString(),
+          };
+          onProfileUpdateRef.current(optimisticProfile);
+        }
 
         if (isSupabaseSessionActive()) {
           if (onlineMatch.gameMode === 'online_ranked' || onlineMatch.gameMode === 'quick_match') {
@@ -556,7 +561,25 @@ export const GameView: React.FC<GameViewProps> = ({
               isBot: Boolean(oppMeta.isBot),
             })
               .then((settled) => {
-                if (!settled.ok) return;
+                if (!settled.ok) {
+                  if (isRankedOnline) {
+                    setResultSummary((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            isRanked: true,
+                            rankedSettlementPaused: true,
+                            rankedSettlementNote: settled.error,
+                            rankDelta: 0,
+                            coinsEarned: 0,
+                            xpEarned: 0,
+                            ratingDelta: 0,
+                          }
+                        : prev,
+                    );
+                  }
+                  return;
+                }
                 const latest = profileRef.current;
                 const nextRankPts =
                   typeof settled.rankPoints === 'number' ? settled.rankPoints : latest.rankPoints ?? 0;
@@ -564,6 +587,21 @@ export const GameView: React.FC<GameViewProps> = ({
                   typeof settled.coins === 'number' ? settled.coins : latest.coins;
                 onProfileUpdateRef.current({
                   ...latest,
+                  ...(isRankedOnline
+                    ? {
+                        level: prog.level,
+                        xp: prog.xp,
+                        wins: latest.wins + (won ? 1 : 0),
+                        losses: latest.losses + (won ? 0 : 1),
+                        matches: latest.matches + 1,
+                        stats: applyCompletedMatchToStats(latest.stats, {
+                          variant: activeVariant,
+                          isRanked: true,
+                          isBotOpponent: Boolean(oppMeta.isBot),
+                          won,
+                        }),
+                      }
+                    : {}),
                   coins: nextCoins,
                   rankPoints: nextRankPts,
                   highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
@@ -572,7 +610,8 @@ export const GameView: React.FC<GameViewProps> = ({
                   prev
                     ? {
                         ...prev,
-                        isRanked: onlineMatch.gameMode === 'online_ranked',
+                        isRanked: isRankedOnline,
+                        rankedSettlementPaused: false,
                         rankDelta: settled.rankPointsDelta ?? 0,
                         newRankPoints: nextRankPts,
                         coinsEarned:
@@ -583,7 +622,13 @@ export const GameView: React.FC<GameViewProps> = ({
                     : prev,
                 );
               })
-              .catch(() => {});
+              .catch(() => {
+                if (isRankedOnline) {
+                  setResultSummary((prev) =>
+                    prev ? { ...prev, rankedSettlementPaused: true, rankDelta: 0, coinsEarned: 0 } : prev,
+                  );
+                }
+              });
           } else {
             void settleNonRankedMatchViaSupabase({
               matchId: onlineMatch.matchId,
@@ -609,7 +654,8 @@ export const GameView: React.FC<GameViewProps> = ({
 
         setResultSummary({
           isPractice: false,
-          isRanked: onlineMatch.gameMode === 'online_ranked',
+          isRanked: isRankedOnline,
+          rankedSettlementPaused: false,
           rankDelta: 0,
           newRankPoints: curProfile.rankPoints ?? 0,
           matchFormat: localFormat,
@@ -637,9 +683,9 @@ export const GameView: React.FC<GameViewProps> = ({
           },
           ...(onlineMatch.playerA2 ? { playerA2: onlineMatch.playerA2 } : {}),
           ...(onlineMatch.playerB2 ? { playerB2: onlineMatch.playerB2 } : {}),
-          xpEarned: rew.xpEarned,
-          coinsEarned: rew.coinsEarned,
-          ratingDelta: delta,
+          xpEarned: isRankedOnline ? 0 : rew.xpEarned,
+          coinsEarned: isRankedOnline ? 0 : rew.coinsEarned,
+          ratingDelta: isRankedOnline ? 0 : delta,
           rematchRequestedByOpponent: false,
           rematchRequestedByYou: false,
           rematchStatus: 'idle',
@@ -952,10 +998,13 @@ export const GameView: React.FC<GameViewProps> = ({
               ? calculateEloDelta(profileRef.current.rating, sm.pBInfo.rating, wonMatch)
               : 0;
 
+            const isRankedBot = onlineMatch?.gameMode === 'online_ranked';
+
             setResultSummary({
               isPractice: !isPaidMode,
               isLocalPassPlay: !isOnline && (subMode === 'local_2p' || subMode === 'local_2v2_pass'),
-              isRanked: onlineMatch?.gameMode === 'online_ranked',
+              isRanked: isRankedBot,
+              rankedSettlementPaused: false,
               rankDelta: 0,
               newRankPoints: profileRef.current.rankPoints ?? 0,
               matchFormat: localFormat,
@@ -983,9 +1032,9 @@ export const GameView: React.FC<GameViewProps> = ({
               },
               ...(is2v2 && sm.pA2Info ? { playerA2: sm.pA2Info } : {}),
               ...(is2v2 && sm.pB2Info ? { playerB2: sm.pB2Info } : {}),
-              xpEarned: fallbackRew.xpEarned,
-              coinsEarned: fallbackRew.coinsEarned,
-              ratingDelta: fallbackDelta,
+              xpEarned: isRankedBot ? 0 : fallbackRew.xpEarned,
+              coinsEarned: isRankedBot ? 0 : fallbackRew.coinsEarned,
+              ratingDelta: isRankedBot ? 0 : fallbackDelta,
               rematchRequestedByOpponent: false,
               rematchRequestedByYou: false,
             });
@@ -1032,12 +1081,27 @@ export const GameView: React.FC<GameViewProps> = ({
                         prev
                           ? {
                               ...prev,
+                              rankedSettlementPaused: false,
                               rankDelta: settled.rankPointsDelta ?? 0,
                               newRankPoints: nextRankPts,
                               coinsEarned:
                                 typeof settled.coinsDelta === 'number' && settled.coinsDelta > 0
                                   ? settled.coinsDelta
                                   : prev.coinsEarned,
+                            }
+                          : prev,
+                      );
+                    } else if (isRankedBot) {
+                      setResultSummary((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              rankedSettlementPaused: true,
+                              rankedSettlementNote: settled.error,
+                              rankDelta: 0,
+                              coinsEarned: 0,
+                              xpEarned: 0,
+                              ratingDelta: 0,
                             }
                           : prev,
                       );
@@ -1051,7 +1115,15 @@ export const GameView: React.FC<GameViewProps> = ({
                       });
                     }
                   })
-                  .catch(() => {});
+                  .catch(() => {
+                    if (isRankedBot) {
+                      setResultSummary((prev) =>
+                        prev
+                          ? { ...prev, rankedSettlementPaused: true, rankDelta: 0, coinsEarned: 0 }
+                          : prev,
+                      );
+                    }
+                  });
               } else if (onlineMatch.gameMode === 'quick_match' && onSettleQuickMatchRef.current) {
                 void onSettleQuickMatchRef
                   .current({
@@ -2245,9 +2317,19 @@ export const GameView: React.FC<GameViewProps> = ({
           >
             {/* Mobile compact label */}
             <div className="flex sm:hidden flex-col items-end min-w-0">
-              <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[74px]">
-                {pBInfo.username}
-              </span>
+              <div className="flex items-center gap-1 min-w-0">
+                {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                  <span
+                    data-testid="team-b-bot-badge"
+                    className="px-1 py-0.2 rounded bg-amber-400/20 border border-amber-400/45 text-[8px] font-mono-tabular font-black text-amber-300 uppercase shrink-0"
+                  >
+                    BOT
+                  </span>
+                )}
+                <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[74px]">
+                  {pBInfo.username}
+                </span>
+              </div>
               <div className="flex items-center gap-1">
                 <span className="text-[9px] font-mono-tabular font-black text-amber-300">
                   LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
@@ -2261,6 +2343,15 @@ export const GameView: React.FC<GameViewProps> = ({
             {/* Desktop rich plate */}
             <div className="hidden sm:flex flex-col items-end gap-1 min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
+                {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                  <span
+                    data-testid="team-b-bot-badge"
+                    className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/45 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 uppercase shrink-0"
+                  >
+                    <Bot className="w-2.5 h-2.5" />
+                    <span>BOT</span>
+                  </span>
+                )}
                 <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[136px] tracking-wide">
                   {is2v2 && pB2Info
                     ? activeSeatIndex === 3

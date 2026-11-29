@@ -110,6 +110,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
   };
 
   const handleFindOpponent = async () => {
+    if (phase === 'searching' || startingBot) return;
     audioEngine.playClick();
     setLocalError(null);
     setOfflineReason(null);
@@ -193,6 +194,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
   };
 
   const handleStartOnlineBotMatch = async () => {
+    if (startingBot) return;
     audioEngine.playClick();
     setStartingBot(true);
     setLocalError(null);

@@ -29,11 +29,13 @@ import {
   RANK_TIER_GROUPS,
   RANK_TIER_REWARDS,
 } from '../game/rank.ts';
+import { getProfileBackground, normalizeOwnedBackgrounds } from '../game/backgrounds.ts';
 import type { RankTier, UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { t, type Language } from '../services/i18n.ts';
 import { fetchSupabaseMatchHistory, type SupabaseMatchHistoryEntry } from '../services/supabase.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
+import { ProfileBackgroundLayer } from './ProfileBackgroundLayer.tsx';
 import { RankBadge, RankEmblem, RankShieldIcon, TIER_VISUALS } from './RankBadge.tsx';
 
 type RankHubTab = 'overview' | 'ladder' | 'history';
@@ -44,8 +46,9 @@ interface RankTiersModalProps {
   rankPoints?: number;
   highestRankPoints?: number;
   isSupabaseAccount?: boolean;
-  onClaimTierReward?: (tier: RankTier) => Promise<void> | void;
+  onClaimTierReward?: (tier: RankTier) => Promise<{ ok: boolean; error?: string } | void> | void;
   onEquipTierLoadout?: (avatarId: string, frameId: string) => void;
+  onEquipBackground?: (backgroundId: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenRanked?: () => void;
   onOpenLeaderboard?: () => void;
   onClose: () => void;
@@ -59,6 +62,7 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
   isSupabaseAccount = false,
   onClaimTierReward,
   onEquipTierLoadout,
+  onEquipBackground,
   onOpenRanked,
   onOpenLeaderboard,
   onClose,
@@ -68,6 +72,7 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
   const [rankedHistory, setRankedHistory] = useState<SupabaseMatchHistoryEntry[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [claimingTier, setClaimingTier] = useState<RankTier | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
 
   const effectivePoints = profile?.rankPoints ?? rankPointsProp ?? 0;
   const effectivePeakPoints = Math.max(
@@ -82,13 +87,23 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
   const rankedWinRate = getRankedWinRatePct(stats);
   const currentTierIdx = getTierIndex(current.tier);
   const claimableCount = getClaimableTierRewardsCount(profile);
+  const ownedBackgrounds = normalizeOwnedBackgrounds(profile?.ownedBackgrounds);
 
   const handleClaim = async (tier: RankTier) => {
     if (!onClaimTierReward || claimingTier) return;
+    setClaimError(null);
     setClaimingTier(tier);
     try {
-      await onClaimTierReward(tier);
+      const res = await onClaimTierReward(tier);
+      if (res && res.ok === false) {
+        setClaimError(res.error || t(language, 'tierRewardClaimError'));
+        return;
+      }
       audioEngine.playTierUnlock();
+    } catch (err: unknown) {
+      setClaimError(
+        err instanceof Error ? err.message : t(language, 'tierRewardClaimError'),
+      );
     } finally {
       setClaimingTier(null);
     }
@@ -445,6 +460,15 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                     </span>
                   </div>
 
+                  {claimError && (
+                    <div
+                      data-testid="tier-reward-claim-error"
+                      className="rounded-xl border border-red-400/35 bg-red-500/12 px-3 py-2 text-xs font-semibold text-red-200"
+                    >
+                      {claimError}
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {RANK_TIER_REWARDS.map((reward) => {
                       const status = getTierRewardStatus(
@@ -456,20 +480,24 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                         reward.tier,
                       );
                       const rewardVis = TIER_VISUALS[reward.tier];
+                      const bgDef = getProfileBackground(reward.backgroundId);
                       const isEquippedLook =
-                        profile?.avatar === reward.avatarId && profile?.frame === reward.frameId;
+                        profile?.avatar === reward.avatarId &&
+                        profile?.frame === reward.frameId &&
+                        (!ownedBackgrounds.includes(reward.backgroundId) ||
+                          profile?.equippedBackground === reward.backgroundId);
 
                       return (
                         <div
                           key={reward.tier}
                           data-testid={`tier-reward-card-${reward.tier}`}
                           data-status={status}
-                          className={`rounded-xl border p-3 flex flex-col justify-between gap-3 transition-colors ${
+                          className={`rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
                             status === 'claimable'
                               ? 'bg-gradient-to-br from-amber-400/14 via-amber-500/5 to-transparent border-amber-300/65 shadow-[0_0_20px_rgba(251,191,36,0.14)]'
                               : status === 'claimed'
                                 ? 'bg-white/[0.04] border-white/15'
-                                : 'bg-black/30 border-white/8 opacity-80'
+                                : 'bg-black/30 border-white/8 opacity-85'
                           }`}
                         >
                           <div className="flex items-center gap-3 min-w-0">
@@ -497,14 +525,30 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/8">
+                          {/* Exclusive Tier Profile Background Strip */}
+                          <div className="relative h-11 rounded-lg overflow-hidden border border-white/12 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                            <ProfileBackgroundLayer
+                              backgroundId={reward.backgroundId}
+                              variant="swatch"
+                              scrim
+                              className="absolute inset-0 rounded-lg"
+                            />
+                            <span className="relative z-10 text-[10px] font-bold text-white truncate drop-shadow-sm">
+                              BG: {isId ? bgDef.nameId : bgDef.nameEn}
+                            </span>
+                            <span className="relative z-10 text-[9px] font-semibold text-amber-200 shrink-0 drop-shadow-sm">
+                              {isId ? bgDef.effectLabelId : bgDef.effectLabelEn}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-white/8">
                             {status === 'claimable' ? (
                               <button
                                 type="button"
                                 data-testid={`claim-tier-reward-${reward.tier}`}
                                 disabled={!onClaimTierReward || claimingTier === reward.tier}
                                 onClick={() => void handleClaim(reward.tier)}
-                                className="w-full py-1.5 px-3 rounded-lg neu-btn-gold text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                                className="w-full py-1.5 px-3 rounded-lg neu-btn-gold text-[11px] font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
                               >
                                 <Sparkles className="w-3.5 h-3.5" />
                                 <span>{t(language, 'claimReward')}</span>
@@ -518,6 +562,9 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                                   onClick={() => {
                                     audioEngine.playClick();
                                     onEquipTierLoadout(reward.avatarId, reward.frameId);
+                                    if (onEquipBackground && ownedBackgrounds.includes(reward.backgroundId)) {
+                                      void onEquipBackground(reward.backgroundId);
+                                    }
                                   }}
                                   className={`w-full py-1.5 px-3 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 ${
                                     isEquippedLook

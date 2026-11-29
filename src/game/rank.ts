@@ -3,6 +3,7 @@ import type {
   GameVariant,
   PlayerStatsBreakdown,
   PlayerStatsSummary,
+  ProfileBackgroundId,
   RankDivision,
   RankTier,
   UserProfile,
@@ -192,6 +193,7 @@ export interface RankTierReward {
   coins: number;
   avatarId: string;
   frameId: string;
+  backgroundId: ProfileBackgroundId;
   titleEn: string;
   titleId: string;
   auraColor: string;
@@ -204,6 +206,7 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
     coins: 500,
     avatarId: 'avatar_tier_silver',
     frameId: 'frame_silver_crest',
+    backgroundId: 'bg_silver',
     titleEn: 'Syndicate Initiate Crest',
     titleId: 'Paket Pemula Sindikat',
     auraColor: '#94a3b8',
@@ -214,6 +217,7 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
     coins: 1500,
     avatarId: 'avatar_tier_gold',
     frameId: 'frame_royal_gold',
+    backgroundId: 'bg_gold',
     titleEn: 'Capo Sovereign Vault',
     titleId: 'Brankas Capo Sovereign',
     auraColor: '#fbbf24',
@@ -224,6 +228,7 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
     coins: 3500,
     avatarId: 'avatar_tier_platinum',
     frameId: 'frame_platinum_prism',
+    backgroundId: 'bg_platinum',
     titleEn: 'High-Roller Prism Pack',
     titleId: 'Paket Prisma High-Roller',
     auraColor: '#38bdf8',
@@ -234,6 +239,7 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
     coins: 7000,
     avatarId: 'avatar_tier_diamond',
     frameId: 'frame_diamond_halo',
+    backgroundId: 'bg_diamond',
     titleEn: 'Consigliere Halo Regalia',
     titleId: 'Regalia Consigliere Halo',
     auraColor: '#60a5fa',
@@ -244,6 +250,7 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
     coins: 15000,
     avatarId: 'avatar_tier_master',
     frameId: 'frame_master_sovereign',
+    backgroundId: 'bg_master',
     titleEn: 'Underboss Crimson Regalia',
     titleId: 'Regalia Crimson Underboss',
     auraColor: '#f87171',
@@ -254,6 +261,7 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
     coins: 35000,
     avatarId: 'avatar_tier_grandmaster',
     frameId: 'frame_grandmaster_imperial',
+    backgroundId: 'bg_grandmaster',
     titleEn: 'Imperial Don Supreme Vault',
     titleId: 'Mahkota Agung Don Imperial',
     auraColor: '#fde047',
@@ -320,6 +328,9 @@ export function applyClaimTierReward(
   const owned = Array.from(
     new Set([...(profile.ownedItems || []), reward.avatarId, reward.frameId]),
   );
+  const ownedBackgrounds = Array.from(
+    new Set(['bg_starter', ...(profile.ownedBackgrounds || []), reward.backgroundId]),
+  );
   const claimed = Array.from(
     new Set([...normalizeClaimedTierRewards(profile.claimedTierRewards), tier]),
   );
@@ -331,6 +342,7 @@ export function applyClaimTierReward(
       ...profile,
       coins: Math.max(0, profile.coins + reward.coins),
       ownedItems: owned,
+      ownedBackgrounds,
       claimedTierRewards: claimed,
       updatedAt: new Date().toISOString(),
     },

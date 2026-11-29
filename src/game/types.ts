@@ -160,6 +160,14 @@ export interface ShopItemDef {
 export type RankTier = 'Silver' | 'Gold' | 'Platinum' | 'Diamond' | 'Master' | 'Grandmaster';
 export type RankDivision = 'I' | 'II' | 'III' | 'IV' | 'V' | 'VI' | 'VII' | 'VIII' | 'IX' | 'X' | 'MAX';
 export type AuthProviderType = 'google' | 'email' | 'guest';
+export type ProfileBackgroundId =
+  | 'bg_starter'
+  | 'bg_silver'
+  | 'bg_gold'
+  | 'bg_platinum'
+  | 'bg_diamond'
+  | 'bg_master'
+  | 'bg_grandmaster';
 
 export interface PlayerLocation {
   lat?: number;
@@ -193,6 +201,8 @@ export interface UserProfile {
   avatar: string;
   customAvatarUrl?: string;
   frame: string;
+  equippedBackground?: ProfileBackgroundId | string;
+  ownedBackgrounds?: string[];
   equippedCue: string;
   equippedTable: string;
   equippedVenue?: string;

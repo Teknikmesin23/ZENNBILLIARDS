@@ -226,6 +226,8 @@ export async function leaveSupabaseMatchmaking(): Promise<void> {
   }
 }
 
+let matchmakingQueueChanSeq = 0;
+
 export function subscribeSupabaseMatchmakingQueue(
   uid: string,
   onMatchedMatchId: (matchId: string) => void,
@@ -233,10 +235,9 @@ export function subscribeSupabaseMatchmakingQueue(
   if (!supabase || !uid || !isSupabaseSessionActive()) return () => {};
   let disposed = false;
   let channel: RealtimeChannel | null = null;
-  const topic = `zenn_mm_queue:${uid}`;
+  const topic = `zenn_mm_queue:${uid}:${++matchmakingQueueChanSeq}`;
 
-  const setup = async () => {
-    await removeChannelsByNames([topic]);
+  const setup = () => {
     if (disposed || !supabase) return;
 
     const nextChan = supabase
@@ -261,7 +262,7 @@ export function subscribeSupabaseMatchmakingQueue(
     channel = nextChan;
   };
 
-  void setup();
+  setup();
 
   return () => {
     disposed = true;

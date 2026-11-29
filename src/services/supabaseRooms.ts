@@ -208,6 +208,7 @@ const activeMatchChannels = new Map<string, RealtimeChannel>();
 const activeRoomBusChannels = new Map<string, RealtimeChannel>();
 const matchDocMemoryCache = new Map<string, SupabaseMatchDoc>();
 const startedRoomMatchMemory = new Map<string, ActiveSupabaseMatchInit>();
+let realtimeTopicSeq = 0;
 
 export { isSupabaseSessionActive, matchDocMemoryCache };
 
@@ -514,7 +515,7 @@ async function sendChannelBroadcastOnce(
 ): Promise<boolean> {
   if (!supabase) return false;
 
-  // Reuse already subscribed room bus channel to avoid topic collision
+  // Reuse already subscribed bus channel or any live matching topic to avoid channel topic collision
   const existingBus = activeRoomBusChannels.get(channelName);
   if (existingBus) {
     try {
@@ -525,8 +526,22 @@ async function sendChannelBroadcastOnce(
     }
   }
 
+  const liveMatch = supabase
+    .getChannels()
+    .find((ch) => ch.topic === channelName || ch.topic === `realtime:${channelName}`);
+  if (liveMatch) {
+    try {
+      const res = await liveMatch.send({ type: 'broadcast', event, payload });
+      if (res === 'ok') return true;
+    } catch {
+      // Fall through
+    }
+  }
+
+  const ephemeralTopic = liveMatch ? `${channelName}:tx:${++realtimeTopicSeq}` : channelName;
+
   return new Promise((resolve) => {
-    const channel = supabase!.channel(channelName, {
+    const channel = supabase!.channel(ephemeralTopic, {
       config: { broadcast: { self: false } },
     });
     let done = false;
@@ -821,7 +836,6 @@ export function subscribeSupabaseRoom(
   let dbChannel: RealtimeChannel | null = null;
   let busChannel: RealtimeChannel | null = null;
   let startedDispatchedForMatchId = '';
-  const leftUidsInSession = new Set<string>();
 
   const emitMatchStartedOnce = (init: ActiveSupabaseMatchInit) => {
     if (disposed || !init?.matchId || startedDispatchedForMatchId === init.matchId) return;
@@ -851,33 +865,47 @@ export function subscribeSupabaseRoom(
         void attachRealtime(resolvedRoomId);
       }
 
-      const pids = (await fetchRoomPlayerUids(rid)).filter((uid) => !leftUidsInSession.has(uid));
-      const hostId = String(raw.host_id || '');
+      const pids = await fetchRoomPlayerUids(rid);
       const doc = mapGameRoomRow(raw, pids);
-      if (leftUidsInSession.has(hostId)) {
-        doc.status = 'cancelled';
-      }
 
       const hydrated = await hydrateRoomView(doc);
       if (!disposed) onRoomChange(hydrated);
 
-      // Backup trigger if guest missed match:started broadcast packet
-      const roomMatchId = String(raw.match_id || doc.matchId || '');
-      if (!disposed && doc.status === 'playing' && roomMatchId && startedDispatchedForMatchId !== roomMatchId) {
-        const memInit = startedRoomMatchMemory.get(rid);
-        if (memInit && memInit.matchId === roomMatchId) {
-          emitMatchStartedOnce({
-            ...memInit,
-            yourSlot:
-              handlers?.currentUid === memInit.playerB.uid || handlers?.currentUid === memInit.playerB2?.uid
-                ? 'B'
-                : 'A',
-          });
-        } else {
-          const loaded = await loadSupabaseMatch(roomMatchId).catch(() => null);
-          if (loaded && !disposed) {
-            const uidForSlot = handlers?.currentUid || hydrated.guestId || hydrated.hostId;
-            emitMatchStartedOnce(buildRestoredMatchInit(uidForSlot, loaded, rid, hydrated.roomCode));
+      // Backup trigger if guest missed match:started broadcast packet or game_rooms lacks match_id column
+      if (!disposed && doc.status === 'playing') {
+        let roomMatchId = String(raw.match_id || doc.matchId || '');
+        if (!roomMatchId && rid) {
+          const { data: activeRow } = await supabase
+            .from('game_match_states')
+            .select('*')
+            .eq('room_id', rid)
+            .eq('status', 'active')
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (activeRow) {
+            const matchDoc = mapMatchStateRow(activeRow as Record<string, unknown>);
+            matchDocMemoryCache.set(matchDoc.matchId, matchDoc);
+            roomMatchId = matchDoc.matchId;
+          }
+        }
+
+        if (roomMatchId && startedDispatchedForMatchId !== roomMatchId && !disposed) {
+          const memInit = startedRoomMatchMemory.get(rid);
+          if (memInit && memInit.matchId === roomMatchId) {
+            emitMatchStartedOnce({
+              ...memInit,
+              yourSlot:
+                handlers?.currentUid === memInit.playerB.uid || handlers?.currentUid === memInit.playerB2?.uid
+                  ? 'B'
+                  : 'A',
+            });
+          } else {
+            const loaded = await loadSupabaseMatch(roomMatchId).catch(() => null);
+            if (loaded && !disposed) {
+              const uidForSlot = handlers?.currentUid || hydrated.guestId || hydrated.hostId;
+              emitMatchStartedOnce(buildRestoredMatchInit(uidForSlot, loaded, rid, hydrated.roomCode));
+            }
           }
         }
       }
@@ -890,17 +918,14 @@ export function subscribeSupabaseRoom(
     if (!supabase || disposed || attachStarted || !rid) return;
     attachStarted = true;
 
-    const dbTopic = `zenn_room_db:${rid}`;
+    // Monotonic topic for postgres_changes prevents "cannot add postgres_changes callbacks ... after subscribe()"
+    const dbTopic = `zenn_room_db:${rid}:${++realtimeTopicSeq}`;
     const busTopic = `zenn_room_bus:${rid}`;
-    await removeChannelsByNames([dbTopic, busTopic]);
+    await removeChannelsByNames([busTopic]);
     if (disposed || !supabase) return;
 
     const nextDbChannel = supabase
-      .channel(dbTopic, {
-        config: {
-          ...(handlers?.currentUid ? { presence: { key: handlers.currentUid } } : {}),
-        },
-      })
+      .channel(dbTopic)
       .on(
         'postgres_changes',
         {
@@ -925,32 +950,53 @@ export function subscribeSupabaseRoom(
           void fetchLatest();
         },
       )
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'game_match_states',
+          filter: `room_id=eq.${rid}`,
+        },
+        ({ new: matchRow }) => {
+          if (disposed || !matchRow) return;
+          const matchDoc = mapMatchStateRow(matchRow as Record<string, unknown>);
+          matchDocMemoryCache.set(matchDoc.matchId, matchDoc);
+          if (matchDoc.status === 'active' && startedDispatchedForMatchId !== matchDoc.matchId) {
+            void hydrateMatchWithParticipants(matchDoc)
+              .then((loaded) => {
+                if (disposed) return;
+                const uidForSlot = handlers?.currentUid || loaded.playerB;
+                emitMatchStartedOnce(buildRestoredMatchInit(uidForSlot, loaded, rid));
+              })
+              .catch(() => {
+                void fetchLatest();
+              });
+          }
+        },
+      )
       .subscribe((status) => {
         if (disposed) return;
-        if (status === 'SUBSCRIBED') {
-          if (handlers?.currentUid) {
-            void nextDbChannel.track({ uid: handlers.currentUid, at: Date.now() });
-          }
-        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
           void fetchLatest();
         }
       });
 
     const nextBusChannel = supabase
       .channel(busTopic, {
-        config: { broadcast: { self: false } },
+        config: {
+          broadcast: { self: false },
+          ...(handlers?.currentUid ? { presence: { key: handlers.currentUid } } : {}),
+        },
       })
-      .on('broadcast', { event: 'player_joined' }, ({ payload }) => {
+      .on('broadcast', { event: 'player_joined' }, () => {
         if (disposed) return;
-        const uid = String((payload as { userId?: string } | undefined)?.userId || '');
-        if (uid) leftUidsInSession.delete(uid);
         void fetchLatest();
       })
       .on('broadcast', { event: 'player_left' }, ({ payload }) => {
         if (disposed) return;
         const uid = String((payload as { userId?: string } | undefined)?.userId || '');
         if (uid) {
-          leftUidsInSession.add(uid);
           handlers?.onPlayerLeft?.(uid);
         }
         void fetchLatest();
@@ -974,6 +1020,9 @@ export function subscribeSupabaseRoom(
         if (disposed) return;
         if (status === 'SUBSCRIBED') {
           activeRoomBusChannels.set(busTopic, nextBusChannel);
+          if (handlers?.currentUid) {
+            void nextBusChannel.track({ uid: handlers.currentUid, at: Date.now() });
+          }
           void nextBusChannel.send({
             type: 'broadcast',
             event: 'room_sync_request',
@@ -993,7 +1042,7 @@ export function subscribeSupabaseRoom(
 
   const pollTimer = setInterval(() => {
     if (!disposed) void fetchLatest();
-  }, 2800);
+  }, 2500);
 
   return () => {
     disposed = true;
@@ -1099,19 +1148,51 @@ export async function restoreActiveSupabaseSession(uid: string): Promise<ActiveS
       .filter((rid) => rid && !leftRooms.has(rid));
 
     if (roomIds.length > 0) {
+      const nowIso = new Date().toISOString();
       const { data: roomRows } = await supabase
         .from('game_rooms')
         .select('*')
         .in('room_id', roomIds)
-        .gt('expires_at', new Date().toISOString())
+        .in('status', ['waiting', 'playing'])
+        .gt('expires_at', nowIso)
         .order('created_at', { ascending: false })
         .limit(3);
 
       if (roomRows && roomRows.length > 0) {
-        const latest = roomRows[0] as Record<string, unknown>;
-        const rid = String(latest.room_id || '');
-        const pids = await fetchRoomPlayerUids(rid);
-        return { activeRoom: await hydrateRoomView(mapGameRoomRow(latest, pids)) };
+        const playingRoom = roomRows.find((r) => r.status === 'playing');
+        if (playingRoom) {
+          const rid = String(playingRoom.room_id || '');
+          const { data: activeRow } = await supabase
+            .from('game_match_states')
+            .select('*')
+            .eq('room_id', rid)
+            .eq('status', 'active')
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (activeRow) {
+            const loaded = await hydrateMatchWithParticipants(
+              mapMatchStateRow(activeRow as Record<string, unknown>),
+            );
+            return {
+              activeMatch: buildRestoredMatchInit(
+                uid,
+                loaded,
+                rid,
+                String(playingRoom.room_code || ''),
+              ),
+            };
+          }
+        }
+
+        const waitingRoom = roomRows.find((r) => r.status === 'waiting') as
+          | Record<string, unknown>
+          | undefined;
+        if (waitingRoom) {
+          const rid = String(waitingRoom.room_id || '');
+          const pids = await fetchRoomPlayerUids(rid);
+          return { activeRoom: await hydrateRoomView(mapGameRoomRow(waitingRoom, pids)) };
+        }
       }
     }
   } catch (err) {
@@ -1166,6 +1247,10 @@ export async function startSupabaseMatch(
     }
   }
 
+  if (!roomId) {
+    throw new Error('ROOM_NOT_FOUND');
+  }
+
   const matchId = `mf_${roomCode}_${Date.now().toString(36)}`;
   const initialDeadline = Date.now() + TURN_DURATION_MS + 1800;
   const initialRules: MatchRulesState = {
@@ -1175,9 +1260,56 @@ export async function startSupabaseMatch(
   const initialBalls = stripUndefinedDeep(createRackForVariant(gameVariant));
   const now = new Date().toISOString();
 
+  // Persist atomically via RPC so Host and Guest only transition to the exact same match_id
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('start_private_room_match', {
+    p_room_id: roomId,
+    p_match_id: matchId,
+    p_balls: initialBalls,
+    p_rules: stripUndefinedDeep(initialRules),
+  });
+
+  if (rpcErr) {
+    const info = extractSupabaseErrorInfo(rpcErr);
+    const lower = `${info.code} ${info.message}`.toLowerCase();
+    if (
+      info.code === '42883' ||
+      info.code === '42P01' ||
+      info.code === 'PGRST202' ||
+      lower.includes('could not find the function') ||
+      lower.includes('does not exist')
+    ) {
+      throw new Error(
+        'Server match state sync (start_private_room_match / game_match_states) is not installed on Supabase yet. Apply migration 20261128000000_zenn_matchmaking_and_state.sql first.',
+      );
+    }
+    throw new Error(info.message || 'Could not start online room match.');
+  }
+
+  const rpcPayload = (rpcRes || {}) as Record<string, unknown>;
+  if (rpcPayload.ok === false) {
+    throw new Error(String(rpcPayload.error || 'Match could not be started on the server.'));
+  }
+
+  // Idempotent return if room match was already started (e.g. double click or reconnect)
+  const resolvedMatchId =
+    typeof rpcPayload.match_id === 'string' && rpcPayload.match_id ? rpcPayload.match_id : matchId;
+  if (rpcPayload.already_started === true) {
+    const existingLoaded = await loadSupabaseMatch(resolvedMatchId);
+    if (existingLoaded) {
+      const existingInit = buildRestoredMatchInit(rawList[0], existingLoaded, roomId, roomCode);
+      startedRoomMatchMemory.set(roomId, existingInit);
+      await sendChannelBroadcastOnce(
+        `zenn_room_bus:${roomId}`,
+        'match:started',
+        existingInit as unknown as Record<string, unknown>,
+      );
+      return existingLoaded;
+    }
+  }
+
   const matchDoc: SupabaseMatchDoc = {
-    matchId,
-    roomId: roomId || null,
+    matchId: resolvedMatchId,
+    roomId,
     playerA: rawList[0],
     playerB: rawList[1],
     ...(rawList[2] ? { playerA2: rawList[2] } : {}),
@@ -1205,62 +1337,17 @@ export async function startSupabaseMatch(
     rematchStatus: 'none',
   };
 
-  matchDocMemoryCache.set(matchId, matchDoc);
-
-  // Persist via atomic RPC first (falls back gracefully if migration is not applied yet)
-  let persistedViaRpc = false;
-  if (roomId) {
-    try {
-      const { data: rpcRes, error: rpcErr } = await supabase.rpc('start_private_room_match', {
-        p_room_id: roomId,
-        p_match_id: matchId,
-        p_balls: initialBalls,
-        p_rules: stripUndefinedDeep(initialRules),
-      });
-      if (!rpcErr && rpcRes && (rpcRes as Record<string, unknown>).ok === true) {
-        persistedViaRpc = true;
-      }
-    } catch {
-      // Fallback to direct table upsert below
-    }
-  }
-
-  if (!persistedViaRpc) {
-    void supabase
-      .from('game_match_states')
-      .upsert(
-        {
-          match_id: matchId,
-          room_id: roomId || null,
-          player_a: matchDoc.playerA,
-          player_b: matchDoc.playerB,
-          player_a2: matchDoc.playerA2 || null,
-          player_b2: matchDoc.playerB2 || null,
-          participants: rawList,
-          game_mode: 'private_room',
-          ball_mode: toDbBallMode(gameVariant),
-          team_format: matchFormat,
-          stake: matchDoc.entryFee,
-          current_turn: 'A',
-          status: 'active',
-          seq: 1,
-          balls: initialBalls,
-          rules: stripUndefinedDeep(initialRules),
-          last_action: matchDoc.lastAction,
-        },
-        { onConflict: 'match_id' },
-      )
-      .then(() => undefined, () => undefined);
-  }
-
+  matchDocMemoryCache.set(resolvedMatchId, matchDoc);
   const hydrated = await hydrateMatchWithParticipants(matchDoc);
 
   // Store & broadcast match:started so awaiting guest devices transition together
-  const sharedMatchInit = buildRestoredMatchInit(rawList[0], hydrated, roomId || null, roomCode);
-  if (roomId) {
-    startedRoomMatchMemory.set(roomId, sharedMatchInit);
-    await sendChannelBroadcastOnce(`zenn_room_bus:${roomId}`, 'match:started', sharedMatchInit as unknown as Record<string, unknown>);
-  }
+  const sharedMatchInit = buildRestoredMatchInit(rawList[0], hydrated, roomId, roomCode);
+  startedRoomMatchMemory.set(roomId, sharedMatchInit);
+  await sendChannelBroadcastOnce(
+    `zenn_room_bus:${roomId}`,
+    'match:started',
+    sharedMatchInit as unknown as Record<string, unknown>,
+  );
 
   return hydrated;
 }
@@ -1461,13 +1548,36 @@ export function subscribeSupabaseMatch(
 
   options?.onChannelStatusChange?.('connecting');
 
-  let activeChannelRef: RealtimeChannel | null = null;
-  const dbTopic = `zenn_match_db:${matchId}`;
+  let activeBusChannelRef: RealtimeChannel | null = null;
+  let activeDbChannelRef: RealtimeChannel | null = null;
+  const dbTopic = `zenn_match_db:${matchId}:${++realtimeTopicSeq}`;
   const busTopic = `zenn_match:${matchId}`;
 
   const setupChannels = async () => {
-    await removeChannelsByNames([dbTopic, busTopic]);
+    await removeChannelsByNames([busTopic]);
     if (disposed || !supabase) return;
+
+    const dbChannel = supabase
+      .channel(dbTopic)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'game_match_states',
+          filter: `match_id=eq.${matchId}`,
+        },
+        ({ new: nextRow }) => {
+          if (disposed || !nextRow) return;
+          const mapped = mapMatchStateRow(nextRow as Record<string, unknown>);
+          if (!latestDoc || mapped.seq >= latestDoc.seq || mapped.status !== latestDoc.status) {
+            latestDoc = mapped;
+            matchDocMemoryCache.set(matchId, mapped);
+            onMatchUpdate(mapped);
+          }
+        },
+      )
+      .subscribe();
 
     const channel = supabase
       .channel(busTopic, {
@@ -1514,24 +1624,6 @@ export function subscribeSupabaseMatch(
         const onlineUids = Object.keys(state);
         options.onPresenceChange(onlineUids);
       })
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'game_match_states',
-          filter: `match_id=eq.${matchId}`,
-        },
-        ({ new: nextRow }) => {
-          if (disposed || !nextRow) return;
-          const mapped = mapMatchStateRow(nextRow as Record<string, unknown>);
-          if (!latestDoc || mapped.seq >= latestDoc.seq || mapped.status !== latestDoc.status) {
-            latestDoc = mapped;
-            matchDocMemoryCache.set(matchId, mapped);
-            onMatchUpdate(mapped);
-          }
-        },
-      )
       .subscribe((status) => {
         if (disposed) return;
         if (status === 'SUBSCRIBED') {
@@ -1547,7 +1639,8 @@ export function subscribeSupabaseMatch(
         }
       });
 
-    activeChannelRef = channel;
+    activeDbChannelRef = dbChannel;
+    activeBusChannelRef = channel;
     activeMatchChannels.set(matchId, channel);
   };
 
@@ -1574,12 +1667,16 @@ export function subscribeSupabaseMatch(
 
   return () => {
     disposed = true;
-    if (activeMatchChannels.get(matchId) === activeChannelRef) {
+    if (activeMatchChannels.get(matchId) === activeBusChannelRef) {
       activeMatchChannels.delete(matchId);
     }
-    if (activeChannelRef) {
-      void supabase?.removeChannel(activeChannelRef).catch(() => undefined);
-      activeChannelRef = null;
+    if (activeDbChannelRef) {
+      void supabase?.removeChannel(activeDbChannelRef).catch(() => undefined);
+      activeDbChannelRef = null;
+    }
+    if (activeBusChannelRef) {
+      void supabase?.removeChannel(activeBusChannelRef).catch(() => undefined);
+      activeBusChannelRef = null;
     }
   };
 }

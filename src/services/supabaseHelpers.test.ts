@@ -7,6 +7,8 @@ import {
   isSupabaseRoomCodeError,
   mapProfileRowToUserProfile,
   mapSettingsRowToUserSettings,
+  parseOAuthCallbackError,
+  parseOnlineMatchSettlementPayload,
   resolveSupabaseAuthProvider,
 } from './supabaseHelpers.ts';
 
@@ -39,30 +41,41 @@ test('resolveSupabaseAuthProvider detects anonymous, google, and email users acc
   );
 });
 
-test('mapProfileRowToUserProfile converts Postgres snake_case columns and enforces safe defaults', () => {
-  const mapped = mapProfileRowToUserProfile({
-    uid: '11111111-1111-1111-1111-111111111111',
-    player_id: '482-731-605',
-    username: 'DaffaPro',
-    auth_provider: 'google',
-    custom_avatar_url: 'https://evil.example/xss.svg',
-    equipped_cue: 'cue_gold',
-    equipped_table: 'table_emerald',
-    equipped_venue: 'venue_rooftop_skyline',
-    equipped_effect: 'effect_plasma',
-    owned_items: ['cue_gold'],
-    coins: 24500,
-    rank_points: 320,
-    highest_rank_points: 450,
-    wins: 14,
-    losses: 6,
-    matches: 20,
-    daily_streak: 4,
-    last_daily_claim: '2026-11-27',
-  });
+test('mapProfileRowToUserProfile converts live schema user_id, display_name, and walletCoins safely', () => {
+  const mapped = mapProfileRowToUserProfile(
+    {
+      user_id: '11111111-1111-1111-1111-111111111111',
+      player_id: '482731605',
+      display_name: 'DaffaPro',
+      avatar_url: 'https://evil.example/xss.svg',
+      rank_tier: 'Gold',
+      rank_division: 'I',
+      rank_points: 320,
+      created_at: '2026-11-28T00:00:00Z',
+    },
+    '',
+    {
+      walletCoins: 24500,
+      authProvider: 'google',
+      extras: {
+        equippedCue: 'cue_gold',
+        equippedTable: 'table_emerald',
+        equippedVenue: 'venue_rooftop_skyline',
+        equippedEffect: 'effect_plasma',
+        ownedItems: ['cue_gold'],
+        highestRankPoints: 450,
+        wins: 14,
+        losses: 6,
+        matches: 20,
+        dailyStreak: 4,
+        lastDailyClaim: '2026-11-27',
+      },
+    },
+  );
 
   assert.equal(mapped.uid, '11111111-1111-1111-1111-111111111111');
   assert.equal(mapped.playerId, '482-731-605');
+  assert.equal(mapped.username, 'DaffaPro');
   assert.equal(mapped.authProvider, 'google');
   assert.equal(mapped.customAvatarUrl, '');
   assert.equal(mapped.coins, 24500);
@@ -72,8 +85,8 @@ test('mapProfileRowToUserProfile converts Postgres snake_case columns and enforc
   assert.ok(mapped.ownedItems.includes('cue_gold'));
 
   const validBucket = mapProfileRowToUserProfile({
-    uid: '22222222-2222-2222-2222-222222222222',
-    custom_avatar_url: 'https://myproj.supabase.co/storage/v1/object/public/avatars/u1/avatar.jpg?v=12',
+    user_id: '22222222-2222-2222-2222-222222222222',
+    avatar_url: 'https://myproj.supabase.co/storage/v1/object/public/avatars/u1/avatar.jpg?v=12',
   });
   assert.equal(
     validBucket.customAvatarUrl,
@@ -116,3 +129,130 @@ test('isSupabaseRoomCodeError classifies SQL RPC errors and network errors clean
     message: 'No rows',
   });
 });
+
+test('parseOAuthCallbackError flags Google 403 / access_denied errors and ignores clean URLs', () => {
+  assert.equal(parseOAuthCallbackError('', ''), null);
+  assert.equal(parseOAuthCallbackError('?room=091D41F953CA', ''), null);
+
+  const g403 = parseOAuthCallbackError('?error=access_denied&error_code=403&error_description=Access+blocked', '');
+  assert.ok(g403);
+  assert.equal(g403.code, '403');
+  assert.equal(g403.description, 'Access blocked');
+  assert.equal(g403.isGoogle403, true);
+
+  const hashErr = parseOAuthCallbackError('', '#error=server_error&error_description=Unable+to+exchange+external+code');
+  assert.ok(hashErr);
+  assert.equal(hashErr.isGoogle403, true);
+});
+
+test('parseOnlineMatchSettlementPayload handles paused Ranked settlement and verified settlement accurately', () => {
+  const paused = parseOnlineMatchSettlementPayload({
+    ok: false,
+    code: 'RANKED_SETTLEMENT_UNAVAILABLE',
+    server_verified: false,
+    error: 'Ranked RP settlement requires server-verified match outcome.',
+  });
+  assert.equal(paused.ok, false);
+  assert.equal(paused.code, 'RANKED_SETTLEMENT_UNAVAILABLE');
+  assert.equal(paused.serverVerified, false);
+
+  const verified = parseOnlineMatchSettlementPayload({
+    ok: true,
+    already_settled: false,
+    server_verified: true,
+    rank_points: 335,
+    rank_points_delta: 25,
+    coins: 5500,
+    coins_delta: 500,
+  });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.serverVerified, true);
+  assert.equal(verified.rankPoints, 335);
+  assert.equal(verified.rankPointsDelta, 25);
+  assert.equal(verified.coins, 5500);
+  assert.equal(verified.coinsDelta, 500);
+});
+
+import {
+  parseClaimTierRewardPayload,
+  parseEnsureStarterStatePayload,
+  parseEquipBackgroundPayload,
+} from './supabaseHelpers.ts';
+
+test('new profile defaults to 15000 starter coins and Starter Background while preserving existing DB backgrounds', () => {
+  const newPlayer = mapProfileRowToUserProfile({
+    user_id: '33333333-3333-3333-3333-333333333333',
+    display_name: 'FreshPlayer',
+  });
+  assert.equal(newPlayer.coins, 15000);
+  assert.equal(newPlayer.equippedBackground, 'bg_starter');
+  assert.deepEqual(newPlayer.ownedBackgrounds, ['bg_starter']);
+
+  const promotedPlayer = mapProfileRowToUserProfile(
+    {
+      user_id: '44444444-4444-4444-4444-444444444444',
+      display_name: 'GoldCapo',
+      rank_points: 340,
+      highest_rank_points: 340,
+      active_background: 'bg_gold',
+      owned_backgrounds: ['bg_starter', 'bg_gold'],
+      claimed_tier_rewards: ['Gold'],
+    },
+    '',
+    { walletCoins: 42000 },
+  );
+  assert.equal(promotedPlayer.coins, 42000);
+  assert.equal(promotedPlayer.equippedBackground, 'bg_gold');
+  assert.deepEqual(promotedPlayer.ownedBackgrounds, ['bg_starter', 'bg_gold']);
+  assert.deepEqual(promotedPlayer.claimedTierRewards, ['Gold']);
+  assert.ok(promotedPlayer.ownedItems.includes('avatar_tier_gold'));
+  assert.ok(promotedPlayer.ownedItems.includes('frame_royal_gold'));
+});
+
+test('starter state, background equip, and tier reward RPC parsers enforce server validation', () => {
+  const starter = parseEnsureStarterStatePayload({
+    ok: true,
+    coins: 15000,
+    active_background: 'bg_starter',
+    owned_backgrounds: ['bg_starter'],
+    highest_rank_points: 0,
+    claimed_tier_rewards: [],
+  });
+  assert.equal(starter.ok, true);
+  assert.equal(starter.coins, 15000);
+  assert.equal(starter.activeBackground, 'bg_starter');
+
+  const equipDenied = parseEquipBackgroundPayload({
+    ok: false,
+    code: 'BACKGROUND_NOT_OWNED',
+    error: 'You have not unlocked this profile background yet.',
+  });
+  assert.equal(equipDenied.ok, false);
+  assert.equal(equipDenied.code, 'BACKGROUND_NOT_OWNED');
+
+  const claimDenied = parseClaimTierRewardPayload({
+    ok: false,
+    code: 'TIER_NOT_REACHED',
+    error: 'Rank tier not reached yet.',
+  });
+  assert.equal(claimDenied.ok, false);
+  assert.equal(claimDenied.code, 'TIER_NOT_REACHED');
+
+  const claimOk = parseClaimTierRewardPayload({
+    ok: true,
+    tier: 'Gold',
+    background_id: 'bg_gold',
+    coins_awarded: 1500,
+    coins: 16500,
+    owned_backgrounds: ['bg_starter', 'bg_gold'],
+    active_background: 'bg_starter',
+    claimed_tier_rewards: ['Gold'],
+    highest_rank_points: 320,
+  });
+  assert.equal(claimOk.ok, true);
+  assert.equal(claimOk.backgroundId, 'bg_gold');
+  assert.equal(claimOk.coins, 16500);
+  assert.deepEqual(claimOk.claimedTierRewards, ['Gold']);
+});
+
+

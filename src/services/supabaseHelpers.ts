@@ -1,5 +1,9 @@
 import { DEFAULT_FREE_OWNED_ITEMS } from '../game/constants.ts';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
+import {
+  normalizeOwnedBackgrounds,
+  resolveEquippedBackground,
+} from '../game/backgrounds.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
 import { sanitizePlayerLocation } from '../game/location.ts';
 import {
@@ -7,11 +11,16 @@ import {
   generateRandomPlayerId,
   isFormattedNineDigitPlayerId,
 } from '../game/playerId.ts';
-import { normalizeClaimedTierRewards, normalizePlayerStats } from '../game/rank.ts';
+import {
+  getRankTierReward,
+  normalizeClaimedTierRewards,
+  normalizePlayerStats,
+} from '../game/rank.ts';
 import type {
   AuthProviderType,
   PlayerLocation,
   PlayerStatsSummary,
+  ProfileBackgroundId,
   RankTier,
   UserProfile,
   UserSettings,
@@ -24,6 +33,8 @@ export interface SupabaseLocalProfileExtras {
   avatar?: string;
   customAvatarUrl?: string;
   frame?: string;
+  equippedBackground?: string;
+  ownedBackgrounds?: string[];
   equippedCue?: string;
   equippedTable?: string;
   equippedVenue?: string;
@@ -176,10 +187,32 @@ export function mapProfileRowToUserProfile(
         ? 'guest'
         : 'email';
 
+  const dbClaimedRewardsRaw = row.claimed_tier_rewards ?? row.claimedTierRewards;
+  const claimedTierRewards = normalizeClaimedTierRewards(
+    Array.isArray(dbClaimedRewardsRaw) ? dbClaimedRewardsRaw : extras.claimedTierRewards,
+  );
+
+  const tierUnlockedGear = claimedTierRewards.flatMap((tier) => {
+    const rew = getRankTierReward(tier);
+    return [rew.avatarId, rew.frameId];
+  });
+
   const ownedRaw = extras.ownedItems ?? row.owned_items ?? row.ownedItems;
   const ownedItems = Array.isArray(ownedRaw) && ownedRaw.length > 0
-    ? Array.from(new Set([...DEFAULT_FREE_OWNED_ITEMS, ...ownedRaw.map(String)]))
-    : [...DEFAULT_FREE_OWNED_ITEMS];
+    ? Array.from(new Set([...DEFAULT_FREE_OWNED_ITEMS, ...tierUnlockedGear, ...ownedRaw.map(String)]))
+    : Array.from(new Set([...DEFAULT_FREE_OWNED_ITEMS, ...tierUnlockedGear]));
+
+  const dbOwnedBackgroundsRaw = row.owned_backgrounds ?? row.ownedBackgrounds;
+  const ownedBackgrounds = normalizeOwnedBackgrounds(
+    Array.isArray(dbOwnedBackgroundsRaw) ? dbOwnedBackgroundsRaw : extras.ownedBackgrounds,
+  );
+  const rawActiveBackground =
+    row.active_background ??
+    row.activeBackground ??
+    row.equipped_background ??
+    row.equippedBackground ??
+    extras.equippedBackground;
+  const equippedBackground = resolveEquippedBackground(rawActiveBackground, ownedBackgrounds);
 
   const dbAvatarUrl = String(row.avatar_url ?? row.custom_avatar_url ?? row.customAvatarUrl ?? '').trim();
   const customAvatarCandidate = extras.customAvatarUrl !== undefined
@@ -218,6 +251,8 @@ export function mapProfileRowToUserProfile(
     avatar: extras.avatar || dbAvatarPreset || str('avatar', 'avatar', 'avatar_ace'),
     customAvatarUrl,
     frame: extras.frame || str('frame', 'frame', 'frame_bronze'),
+    equippedBackground,
+    ownedBackgrounds,
     equippedCue: extras.equippedCue || str('equipped_cue', 'equippedCue', 'cue_basic'),
     equippedTable: extras.equippedTable || str('equipped_table', 'equippedTable', 'table_tournament_blue'),
     equippedVenue: extras.equippedVenue || str('equipped_venue', 'equippedVenue', 'venue_billiard_cafe'),
@@ -232,9 +267,7 @@ export function mapProfileRowToUserProfile(
       rankPoints,
       extras.highestRankPoints ?? num('highest_rank_points', 'highestRankPoints', rankPoints, 0),
     ),
-    claimedTierRewards: normalizeClaimedTierRewards(
-      extras.claimedTierRewards ?? row.claimed_tier_rewards ?? row.claimedTierRewards,
-    ),
+    claimedTierRewards,
     wins: extras.wins ?? num('wins', 'wins', 0, 0),
     losses: extras.losses ?? num('losses', 'losses', 0, 0),
     matches: extras.matches ?? num('matches', 'matches', 0, 0),
@@ -357,4 +390,168 @@ export function parseOAuthCallbackError(search: string, hash: string): ParsedOAu
     isGoogle403,
   };
 }
+
+export interface OnlineMatchSettlementResult {
+  ok: boolean;
+  code?: string;
+  serverVerified?: boolean;
+  alreadySettled?: boolean;
+  rankPoints?: number;
+  rankPointsDelta?: number;
+  coins?: number;
+  coinsDelta?: number;
+  error?: string;
+}
+
+export function parseOnlineMatchSettlementPayload(data: unknown): OnlineMatchSettlementResult {
+  if (!data || typeof data !== 'object') {
+    return { ok: false, error: 'Empty settlement response' };
+  }
+  const payload = data as Record<string, unknown>;
+  const code = typeof payload.code === 'string' && payload.code ? payload.code : undefined;
+  const serverVerified =
+    typeof payload.server_verified === 'boolean' ? payload.server_verified : undefined;
+
+  if (payload.ok === false) {
+    return {
+      ok: false,
+      code,
+      serverVerified,
+      error: String(payload.error || 'Match settlement rejected'),
+    };
+  }
+
+  return {
+    ok: true,
+    code,
+    serverVerified,
+    alreadySettled: Boolean(payload.already_settled),
+    rankPoints: typeof payload.rank_points === 'number' ? payload.rank_points : undefined,
+    rankPointsDelta: typeof payload.rank_points_delta === 'number' ? payload.rank_points_delta : undefined,
+    coins: typeof payload.coins === 'number' ? payload.coins : undefined,
+    coinsDelta: typeof payload.coins_delta === 'number' ? payload.coins_delta : undefined,
+  };
+}
+
+export interface StarterStateRpcResult {
+  ok: boolean;
+  code?: string;
+  coins?: number;
+  activeBackground: ProfileBackgroundId;
+  ownedBackgrounds: ProfileBackgroundId[];
+  highestRankPoints?: number;
+  claimedTierRewards: RankTier[];
+  error?: string;
+}
+
+export function parseEnsureStarterStatePayload(data: unknown): StarterStateRpcResult {
+  if (!data || typeof data !== 'object') {
+    return {
+      ok: false,
+      activeBackground: 'bg_starter',
+      ownedBackgrounds: ['bg_starter'],
+      claimedTierRewards: [],
+      error: 'Empty starter state response',
+    };
+  }
+  const p = data as Record<string, unknown>;
+  if (p.ok === false) {
+    return {
+      ok: false,
+      code: typeof p.code === 'string' ? p.code : undefined,
+      activeBackground: 'bg_starter',
+      ownedBackgrounds: ['bg_starter'],
+      claimedTierRewards: [],
+      error: String(p.error || 'Starter initialization failed'),
+    };
+  }
+  const owned = normalizeOwnedBackgrounds(p.owned_backgrounds);
+  return {
+    ok: true,
+    coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
+    ownedBackgrounds: owned,
+    activeBackground: resolveEquippedBackground(p.active_background, owned),
+    highestRankPoints:
+      typeof p.highest_rank_points === 'number' && Number.isFinite(p.highest_rank_points)
+        ? Math.max(0, Math.floor(p.highest_rank_points))
+        : undefined,
+    claimedTierRewards: normalizeClaimedTierRewards(p.claimed_tier_rewards),
+  };
+}
+
+export interface EquipBackgroundRpcResult {
+  ok: boolean;
+  code?: string;
+  activeBackground?: ProfileBackgroundId;
+  ownedBackgrounds?: ProfileBackgroundId[];
+  error?: string;
+}
+
+export function parseEquipBackgroundPayload(data: unknown): EquipBackgroundRpcResult {
+  if (!data || typeof data !== 'object') {
+    return { ok: false, error: 'Empty response from background service' };
+  }
+  const p = data as Record<string, unknown>;
+  if (p.ok !== true) {
+    return {
+      ok: false,
+      code: typeof p.code === 'string' ? p.code : undefined,
+      error: String(p.error || 'Failed to equip profile background'),
+    };
+  }
+  const owned = normalizeOwnedBackgrounds(p.owned_backgrounds);
+  return {
+    ok: true,
+    ownedBackgrounds: owned,
+    activeBackground: resolveEquippedBackground(p.active_background, owned),
+  };
+}
+
+export interface ClaimTierRewardRpcResult {
+  ok: boolean;
+  code?: string;
+  tier?: RankTier;
+  backgroundId?: ProfileBackgroundId;
+  coinsAwarded?: number;
+  coins?: number;
+  ownedBackgrounds?: ProfileBackgroundId[];
+  activeBackground?: ProfileBackgroundId;
+  claimedTierRewards?: RankTier[];
+  highestRankPoints?: number;
+  error?: string;
+}
+
+export function parseClaimTierRewardPayload(data: unknown): ClaimTierRewardRpcResult {
+  if (!data || typeof data !== 'object') {
+    return { ok: false, error: 'Empty response from tier reward server' };
+  }
+  const p = data as Record<string, unknown>;
+  if (p.ok !== true) {
+    return {
+      ok: false,
+      code: typeof p.code === 'string' ? p.code : undefined,
+      error: String(p.error || 'Tier reward claim rejected by server'),
+    };
+  }
+  const owned = normalizeOwnedBackgrounds(p.owned_backgrounds);
+  const bg = resolveEquippedBackground(p.background_id, owned);
+  return {
+    ok: true,
+    tier: typeof p.tier === 'string' ? (p.tier as RankTier) : undefined,
+    backgroundId: bg,
+    coinsAwarded:
+      typeof p.coins_awarded === 'number' && Number.isFinite(p.coins_awarded)
+        ? Math.max(0, Math.floor(p.coins_awarded))
+        : 0,
+    coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
+    ownedBackgrounds: owned,
+    activeBackground: resolveEquippedBackground(p.active_background, owned),
+    claimedTierRewards: normalizeClaimedTierRewards(p.claimed_tier_rewards),
+    highestRankPoints:
+      typeof p.highest_rank_points === 'number' && Number.isFinite(p.highest_rank_points)
+        ? Math.max(0, Math.floor(p.highest_rank_points))
+        : undefined,
+  };
+}
+
 

@@ -1,3 +1,9 @@
+import {
+  canEquipProfileBackground,
+  normalizeOwnedBackgrounds,
+  resolveEquippedBackground,
+  STARTER_BACKGROUND_ID,
+} from '../game/backgrounds.ts';
 import { DAILY_REWARD_SCHEDULE, DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
@@ -78,12 +84,15 @@ export function saveLocalSettings(settings: UserSettings): void {
 }
 
 export function normalizeProfileDefaults(raw: UserProfile): UserProfile {
+  const ownedBackgrounds = normalizeOwnedBackgrounds(raw.ownedBackgrounds);
   return {
     ...raw,
     customAvatarUrl:
       typeof raw.customAvatarUrl === 'string' && isValidCustomAvatarUrl(raw.customAvatarUrl)
         ? raw.customAvatarUrl
         : '',
+    ownedBackgrounds,
+    equippedBackground: resolveEquippedBackground(raw.equippedBackground, ownedBackgrounds),
     equippedVenue:
       typeof raw.equippedVenue === 'string' && raw.equippedVenue.length > 0
         ? raw.equippedVenue
@@ -147,6 +156,7 @@ export function createLocalGuestProfile(preferredName?: string): UserProfile {
     existing?.playerId && isFormattedNineDigitPlayerId(existing.playerId)
       ? existing.playerId
       : generateRandomPlayerId();
+  const ownedBackgrounds = normalizeOwnedBackgrounds(existing?.ownedBackgrounds);
   const profile: UserProfile = {
     uid: existing?.uid || `local_guest_${Date.now().toString(36)}_${tag}`,
     playerId: validExistingPlayerId,
@@ -154,6 +164,8 @@ export function createLocalGuestProfile(preferredName?: string): UserProfile {
     avatar: existing?.avatar || 'avatar_ace',
     customAvatarUrl: existing?.customAvatarUrl || '',
     frame: existing?.frame || 'frame_bronze',
+    ownedBackgrounds,
+    equippedBackground: resolveEquippedBackground(existing?.equippedBackground ?? STARTER_BACKGROUND_ID, ownedBackgrounds),
     equippedCue: existing?.equippedCue || 'cue_basic',
     equippedTable: existing?.equippedTable || 'table_tournament_blue',
     equippedVenue: existing?.equippedVenue || 'venue_billiard_cafe',
@@ -274,4 +286,24 @@ export function applyLocalTierRewardClaim(
     saveStoredLocalGuestProfile(res.profile);
   }
   return res;
+}
+
+export function applyLocalEquipBackground(
+  profile: UserProfile,
+  backgroundId: string,
+): { ok: true; profile: UserProfile } | { ok: false; error: string } {
+  const owned = normalizeOwnedBackgrounds(profile.ownedBackgrounds);
+  if (!canEquipProfileBackground(owned, backgroundId)) {
+    return { ok: false, error: 'Background is locked' };
+  }
+  const updated: UserProfile = {
+    ...profile,
+    ownedBackgrounds: owned,
+    equippedBackground: backgroundId,
+    updatedAt: new Date().toISOString(),
+  };
+  if (profile.uid.startsWith('local_guest_')) {
+    saveStoredLocalGuestProfile(updated);
+  }
+  return { ok: true, profile: updated };
 }

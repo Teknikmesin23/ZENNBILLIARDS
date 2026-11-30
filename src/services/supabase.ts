@@ -408,14 +408,14 @@ export async function syncSupabaseUserProfile(
       const shortTag = user.id.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) || 'CLUB';
 
       let targetDisplayName = currentDisplayName;
-      if ((!currentDisplayName || currentDisplayName === 'Guest') && (cleanedPreferred || metaName || authProvider !== 'guest')) {
+      if (authProvider === 'guest') {
+        targetDisplayName = /^Guest_[0-9A-Za-z]+$/i.test(currentDisplayName)
+          ? currentDisplayName
+          : `Guest_${shortTag}`;
+      } else if ((!currentDisplayName || currentDisplayName === 'Guest') && (cleanedPreferred || metaName)) {
         targetDisplayName = sanitizeUsernameForRule(
-          cleanedPreferred ||
-            metaName ||
-            (authProvider === 'guest' ? `Guest_${shortTag}` : user.email?.split('@')[0] || `Player_${shortTag}`),
+          cleanedPreferred || metaName || user.email?.split('@')[0] || `Player_${shortTag}`,
         );
-      } else if (cleanedPreferred && (!currentDisplayName || currentDisplayName === 'Guest')) {
-        targetDisplayName = cleanedPreferred;
       }
 
       if (targetDisplayName && targetDisplayName !== currentDisplayName) {
@@ -428,11 +428,15 @@ export async function syncSupabaseUserProfile(
 
       await applyStarterRpcOnRow(existingRow);
 
-      return mapProfileRowToUserProfile(existingRow as Record<string, unknown>, user.id, {
+      const mappedExisting = mapProfileRowToUserProfile(existingRow as Record<string, unknown>, user.id, {
         walletCoins,
         authProvider,
         extras: loadLocalSupabaseExtras(user.id),
       });
+      if (authProvider === 'guest' && cleanedPreferred) {
+        mappedExisting.username = cleanedPreferred;
+      }
+      return mappedExisting;
     }
 
     // Fallback insert if DB auth trigger hasn't created the profile row yet
@@ -446,10 +450,11 @@ export async function syncSupabaseUserProfile(
             ? meta.username
             : '';
     const shortTag = user.id.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) || 'CLUB';
+    const cleanedPreferred = preferredName ? sanitizeUsernameForRule(preferredName) : '';
     const rawName =
-      preferredName ||
-      metaName ||
-      (authProvider === 'guest' ? `Guest_${shortTag}` : user.email?.split('@')[0] || `Player_${shortTag}`);
+      authProvider === 'guest'
+        ? `Guest_${shortTag}`
+        : preferredName || metaName || user.email?.split('@')[0] || `Player_${shortTag}`;
     const cleanUsername = sanitizeUsernameForRule(rawName);
 
     let insertedRow: Record<string, unknown> | null = null;
@@ -481,22 +486,30 @@ export async function syncSupabaseUserProfile(
       const { row: retryRow } = await selectProfileRowWithFallback(user.id);
       if (retryRow) {
         await applyStarterRpcOnRow(retryRow);
-        return mapProfileRowToUserProfile(retryRow, user.id, {
+        const mappedRetry = mapProfileRowToUserProfile(retryRow, user.id, {
           walletCoins,
           authProvider,
           extras: loadLocalSupabaseExtras(user.id),
         });
+        if (authProvider === 'guest' && cleanedPreferred) {
+          mappedRetry.username = cleanedPreferred;
+        }
+        return mappedRetry;
       }
       throw new Error(insertErr?.message || 'Failed to create Supabase player profile.');
     }
 
     await applyStarterRpcOnRow(insertedRow);
 
-    return mapProfileRowToUserProfile(insertedRow as Record<string, unknown>, user.id, {
+    const mappedInserted = mapProfileRowToUserProfile(insertedRow as Record<string, unknown>, user.id, {
       walletCoins,
       authProvider,
       extras: loadLocalSupabaseExtras(user.id),
     });
+    if (authProvider === 'guest' && cleanedPreferred) {
+      mappedInserted.username = cleanedPreferred;
+    }
+    return mappedInserted;
   })();
 
   inFlightProfileSyncs.set(user.id, syncTask);
@@ -1208,17 +1221,31 @@ export async function fetchSupabaseLeaderboard(
 ): Promise<SupabaseLeaderboardEntry[]> {
   if (!supabase || !isSupabaseSessionActive()) return [];
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at')
-      .order('rank_points', { ascending: false })
-      .limit(Math.max(20, Math.min(80, limitCount * 2)));
+    let data: Array<Record<string, unknown>> | null = null;
+    try {
+      const rpcRes = await supabase.rpc('get_real_registered_players', {
+        p_limit: Math.max(40, Math.min(150, limitCount * 3)),
+      });
+      if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+        data = rpcRes.data as Array<Record<string, unknown>>;
+      }
+    } catch {
+      // Optional RPC not deployed yet; fall back cleanly
+    }
 
-    if (error || !data) return [];
+    if (!data) {
+      const res = await supabase
+        .from('profiles')
+        .select('user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at')
+        .order('rank_points', { ascending: false })
+        .limit(Math.max(50, Math.min(150, limitCount * 3)));
+      if (res.error || !res.data) return [];
+      data = res.data as Array<Record<string, unknown>>;
+    }
 
     const entries: SupabaseLeaderboardEntry[] = [];
     for (const row of data) {
-      const mapped = mapProfileRowToUserProfile(row as Record<string, unknown>);
+      const mapped = mapProfileRowToUserProfile(row);
       if (!isRealRegisteredPlayer(mapped)) continue;
       entries.push({
         uid: mapped.uid,

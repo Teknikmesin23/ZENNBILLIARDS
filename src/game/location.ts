@@ -6,23 +6,49 @@ export function isDisallowedTestOrBotUsername(rawName: unknown): boolean {
   const username = typeof rawName === 'string' ? rawName.trim() : '';
   if (!username) return true;
 
-  // Guests & system bots
+  // Guests, anonymous sessions & system bots
   if (/^Guest(?:[_\s.-]*[0-9A-Za-z]+)?$/i.test(username)) return true;
+  if (/^(?:anon|anonymous)(?:[_\s.-]*[0-9A-Za-z]+)?$/i.test(username)) return true;
   if (/^(?:zenn\s*bot|master\s*bot|club\s*(?:ally\s*)?bot|bot_[a-z0-9_]+|zenn\s*ai\b)/i.test(username)) {
     return true;
   }
 
-  // Tester / QA / Dummy / Demo / Staging accounts
+  // Tester / QA / Dummy / Demo / Staging / Automation accounts
   if (/^(?:zenn)?tester[_\s.-]*\d*$/i.test(username)) return true;
   if (/^testplayer[_\s.-]*\d*$/i.test(username)) return true;
-  if (/^(?:test|tester|qa|demo|dummy|fake|staging|sandbox)\d*$/i.test(username)) return true;
-  if (/^(?:test|tester|qa|demo|dummy|fake|staging|sandbox)[_\s.-]+[a-z0-9_.-]+$/i.test(username)) {
+  if (/^(?:test|tester|qa|demo|dummy|fake|staging|sandbox|mock|seed|sample|debug|probe|smoke|audit|playwright|cypress|puppeteer|e2e)[_\s.-]*\d*$/i.test(username)) {
     return true;
   }
-  if (/\b(?:test\s*player|test\s*user|test\s*account|dummy\s*user|dummy\s*account|qa\s*tester|qa\s*user|qa\s*account|fake\s*user|demo\s*user|sandbox\s*user)\b/i.test(username)) {
+  if (/^(?:test|tester|qa|demo|dummy|fake|staging|sandbox|mock|seed|sample|debug|probe|smoke|audit|playwright|cypress|puppeteer|e2e)[_\s.-]+[a-z0-9_.-]+$/i.test(username)) {
+    return true;
+  }
+  if (/\b(?:test\s*player|test\s*user|test\s*account|dummy\s*user|dummy\s*account|qa\s*tester|qa\s*user|qa\s*account|fake\s*user|fake\s*account|demo\s*user|sandbox\s*user|smoke\s*test|e2e\s*user)\b/i.test(username)) {
     return true;
   }
   if (/\btester\d*$/i.test(username)) return true;
+
+  // Automated check / inspect / verify QA accounts (e.g. ChatInspect, HostChatCheck, ZennVerify, RoomCheck)
+  const compact = username.replace(/[\s_.-]+/g, '').toLowerCase();
+  if (
+    /^(?:zenn)?(?:verify|check|inspect|probe|smoke|audit|debug|dummy|fake)\d*$/i.test(compact) ||
+    /^(?:chat|host|room|lobby|auth|oauth|ranked|quick|match|shop|profile|rank|ui|zenn|client|player|bot|smoke|e2e|qa|ci|dev|debug|api|rpc|realtime)+(?:check|inspect|verify|probe|smoke|audit|debug|tester|testplayer)\d*$/i.test(
+      compact,
+    ) ||
+    /^(?:check|inspect|verify|probe|smoke|audit|debug)+(?:chat|host|room|lobby|auth|oauth|ranked|quick|match|shop|profile|rank|ui|zenn|client|player|bot|user|account)\d*$/i.test(
+      compact,
+    )
+  ) {
+    return true;
+  }
+
+  // Multi-seat room / harness QA accounts (e.g. HostRoomA, SKYLINE OPPONENT B, ZENN PLAYER A)
+  if (
+    /^(?:host|guest|client|room|seat|team)\s*room[_\s.-]*[a-z0-9]*$/i.test(username) ||
+    /\b(?:opponent|player)\s+[ab12]\b/i.test(username) ||
+    /^(?:zenn|skyline)[_\s.-]*(?:opponent|player)[_\s.-]*[a-z0-9]+$/i.test(username)
+  ) {
+    return true;
+  }
 
   return false;
 }

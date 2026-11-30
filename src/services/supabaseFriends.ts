@@ -92,17 +92,31 @@ export async function fetchSupabaseRecommendedPlayers(
     }
   }
 
-  const { data: rows, error } = await supabase
-    .from('profiles')
-    .select(PROFILE_COLUMNS)
-    .neq('user_id', currentUid)
-    .order('created_at', { ascending: false })
-    .limit(60);
+  // Try server RPC that excludes anonymous auth users if deployed; fallback gracefully to profiles table
+  let rows: Array<Record<string, unknown>> | null = null;
+  try {
+    const rpcRes = await supabase.rpc('get_real_registered_players', { p_limit: 120 });
+    if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+      rows = rpcRes.data as Array<Record<string, unknown>>;
+    }
+  } catch {
+    // RPC not deployed yet; fall back to direct profiles query
+  }
 
-  if (error || !rows) return sortPlayersByProximity(list);
+  if (!rows) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select(PROFILE_COLUMNS)
+      .neq('user_id', currentUid)
+      .order('created_at', { ascending: false })
+      .limit(150);
+
+    if (error || !data) return sortPlayersByProximity(list);
+    rows = data as Array<Record<string, unknown>>;
+  }
 
   for (const row of rows) {
-    const mapped = mapProfileRowToUserProfile(row as Record<string, unknown>);
+    const mapped = mapProfileRowToUserProfile(row);
     if (!mapped.uid || mapped.uid === currentUid || seen.has(mapped.uid)) continue;
     if (!isRealRegisteredPlayer(mapped)) continue;
     const p = toFriendPlayer(mapped.uid, mapped, selfLocation);

@@ -12,8 +12,10 @@ import {
   Minimize2,
   Palette,
   Settings,
+  Shield,
   ShoppingBag,
   Target,
+  ThumbsUp,
   Trophy,
   Users,
   Zap,
@@ -30,7 +32,7 @@ import { t } from '../services/i18n.ts';
 import type { PracticeSubMode } from './PracticeSetupModal.tsx';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { ProfileBackgroundLayer } from './ProfileBackgroundLayer.tsx';
-import { RankBadge } from './RankBadge.tsx';
+import { RankBadge, RankShieldIcon } from './RankBadge.tsx';
 import { ArcadeBackdrop } from './ArcadeBackdrop.tsx';
 
 interface MainMenuProps {
@@ -49,6 +51,8 @@ interface MainMenuProps {
   onOpenRanked: () => void;
   onOpenPracticeArena: (initialSubMode?: PracticeSubMode) => void;
   onOpenFriends: () => void;
+  onOpenGuild: () => void;
+  pendingGuildBadgeCount?: number;
   onOpenShop: (initialTab?: ShopItemDef['category']) => void;
   onOpenLeaderboard: () => void;
   onOpenProfile: () => void;
@@ -69,6 +73,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onOpenRanked,
   onOpenPracticeArena,
   onOpenFriends,
+  onOpenGuild,
+  pendingGuildBadgeCount = 0,
   onOpenShop,
   onOpenLeaderboard,
   onOpenProfile,
@@ -123,10 +129,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           className="relative z-10 w-full px-3 sm:px-6 pt-3 sm:pt-4"
         >
           <div className="flex flex-wrap md:grid md:grid-cols-[1fr_auto_1fr] items-center justify-between gap-2 sm:gap-3">
-            {/* Top-Left: Luxury Frosted Profile Plate with Level, Rank Tier Trigger, and 9-Digit ID */}
+            {/* Top-Left: Luxury Horizontal Profile Banner (Avatar left, stretched Background, Likes/ID/Guild center, RankShieldIcon ONLY right) */}
             <div
               data-testid="profile-card"
-              className="relative overflow-hidden order-1 w-full md:w-auto md:justify-self-start ios-glass-dock rounded-2xl px-2.5 sm:px-3.5 py-2 flex items-center justify-between gap-2.5 sm:gap-3 min-w-0 max-w-full"
+              className="relative overflow-hidden order-1 w-full md:w-auto md:min-w-[310px] md:max-w-[395px] md:justify-self-start ios-glass-dock border-amber-400/35 rounded-2xl px-2.5 sm:px-3 py-2 flex items-center justify-between gap-2.5 min-w-0 max-w-full"
             >
               <ProfileBackgroundLayer
                 backgroundId={profile.equippedBackground}
@@ -134,7 +140,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 scrim
                 className="absolute inset-0 rounded-2xl"
               />
-              <div className="relative z-10 flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1 overflow-hidden">
+              {/* Subtle luxury diagonal gold accent gleam separating avatar frame & banner strip */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-amber-400/18 via-amber-300/6 to-transparent"
+              />
+
+              <div className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => {
@@ -150,66 +162,92 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     customAvatarUrl={profile.customAvatarUrl}
                     frameId={profile.frame}
                     username={profile.username}
-                    size="sm"
+                    size="md"
                     online={wsStatus === 'connected'}
                   />
                 </button>
-                <div className="min-w-0 flex-1 overflow-hidden">
+
+                <div className="min-w-0 flex-1 overflow-hidden space-y-0.5">
                   <button
                     type="button"
                     onClick={() => {
                       audioEngine.playClick();
                       onOpenProfile();
                     }}
-                    className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
+                    className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer max-w-full"
                   >
-                    <span className="font-display font-bold text-xs sm:text-sm text-[#f8f5ee] truncate max-w-[130px] sm:max-w-[148px] drop-shadow-sm">
+                    <span className="font-display font-black text-xs sm:text-sm text-[#f8f5ee] truncate max-w-[140px] sm:max-w-[168px] drop-shadow-sm">
                       {profile.username}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded-md bg-black/45 border border-amber-300/40 text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
+                    <span className="px-1.5 py-0.5 rounded-md bg-black/55 border border-amber-300/45 text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
                       LV.{profile.level}
                     </span>
                   </button>
-                  <div className="flex items-center gap-2 mt-1 min-w-0">
-                    {onOpenRankTiers ? (
-                      <button
-                        type="button"
-                        data-testid="open-rank-tiers-btn"
-                        onClick={() => {
-                          audioEngine.playClick();
-                          onOpenRankTiers();
-                        }}
-                        aria-label={t(lang, 'viewRankTiers')}
-                        title={t(lang, 'viewRankTiers')}
-                        className="hover:brightness-110 transition-all cursor-pointer shrink-0"
-                      >
-                        <RankBadge rankPoints={profile.rankPoints ?? 0} size="xs" language={lang} />
-                      </button>
-                    ) : (
-                      <span data-testid="open-rank-tiers-btn" className="shrink-0">
-                        <RankBadge rankPoints={profile.rankPoints ?? 0} size="xs" language={lang} />
+
+                  <div className="text-[10px] font-bold truncate leading-tight">
+                    {profile.guildName && profile.guildTag ? (
+                      <span className="text-amber-300/95">
+                        [{profile.guildTag}] {profile.guildName}
                       </span>
+                    ) : (
+                      <span className="text-[#cfc4af]/75">{t(lang, 'noGuildYetLabel')}</span>
                     )}
+                  </div>
+
+                  <div className="flex items-center gap-2 min-w-0 text-[10px] font-mono-tabular">
+                    <span
+                      className="inline-flex items-center gap-1 font-bold text-sky-200 shrink-0"
+                      title={t(lang, 'likesLabel')}
+                    >
+                      <ThumbsUp className="w-2.5 h-2.5 text-sky-300" />
+                      <span data-testid="menu-profile-likes">{(profile.likesCount ?? 0).toLocaleString()}</span>
+                    </span>
+                    <span className="text-white/25">·</span>
                     <span
                       data-testid="profile-player-id"
-                      className="text-[10px] sm:text-[11px] font-mono-tabular font-semibold text-[#dfd5c3] tracking-tight whitespace-nowrap truncate drop-shadow-sm"
+                      className="font-semibold text-[#e2d6be] tracking-tight whitespace-nowrap truncate drop-shadow-sm"
                     >
                       {formattedPlayerId}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyId()}
+                      data-testid="copy-player-id-btn"
+                      aria-label={t(lang, 'copyId')}
+                      title={t(lang, 'copyId')}
+                      className="p-1 rounded-md bg-black/45 hover:bg-black/70 border border-white/15 text-[#e2d6be] hover:text-amber-300 shrink-0 transition-colors cursor-pointer"
+                    >
+                      {copiedId ? <Check className="w-3 h-3 text-amber-400" /> : <Copy className="w-3 h-3" />}
+                    </button>
                   </div>
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => void handleCopyId()}
-                data-testid="copy-player-id-btn"
-                aria-label={t(lang, 'copyId')}
-                title={t(lang, 'copyId')}
-                className="relative z-10 p-2 rounded-xl bg-black/40 hover:bg-black/60 border border-white/15 text-[#e2d6be] hover:text-amber-300 shrink-0 transition-colors cursor-pointer"
-              >
-                {copiedId ? <Check className="w-3.5 h-3.5 text-amber-400" /> : <Copy className="w-3.5 h-3.5" />}
-              </button>
+              {/* Right Medallion: RankShieldIcon ONLY (NO visible rank tier text label) */}
+              {onOpenRankTiers ? (
+                <button
+                  type="button"
+                  data-testid="open-rank-tiers-btn"
+                  onClick={() => {
+                    audioEngine.playClick();
+                    onOpenRankTiers();
+                  }}
+                  aria-label={`${currentRank.label} — ${t(lang, 'viewRankTiers')}`}
+                  title={`${currentRank.label} (${currentRank.points} RP)`}
+                  className="relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-black/55 hover:bg-black/75 border border-amber-300/45 hover:border-amber-300/80 flex items-center justify-center shrink-0 transition-all cursor-pointer shadow-inner"
+                >
+                  <RankShieldIcon tier={currentRank.tier} className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow" />
+                </button>
+              ) : (
+                <div
+                  data-testid="open-rank-tiers-btn"
+                  aria-label={currentRank.label}
+                  title={currentRank.label}
+                  className="relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-black/55 border border-amber-300/40 flex items-center justify-center shrink-0 shadow-inner"
+                >
+                  <RankShieldIcon tier={currentRank.tier} className="w-6 h-6 sm:w-7 sm:h-7 drop-shadow" />
+                </div>
+              )}
             </div>
 
             {/* Center: ZENN BILLIARD Matte Brass Crest (true horizontal screen center on desktop) */}
@@ -632,7 +670,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             data-testid="bottom-nav-dock"
             className="w-full ios-glass-dock rounded-2xl p-1.5 sm:p-2.5"
           >
-            <div className="grid grid-cols-5 gap-1 sm:gap-2.5">
+            <div className="grid grid-cols-6 gap-1 sm:gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -641,7 +679,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-settings-btn"
                 aria-label={t(lang, 'settings')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Settings className="w-4 h-4 shrink-0 text-[#e2d6be]" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'settings')}</span>
@@ -656,7 +694,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   }}
                   data-testid="nav-rank-btn"
                   aria-label={t(lang, 'rankMenuLabel')}
-                  className="relative w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                  className="relative w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
                 >
                   <Award className="w-4 h-4 shrink-0 text-amber-300" />
                   <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'rankMenuLabel')}</span>
@@ -676,11 +714,33 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 type="button"
                 onClick={() => {
                   audioEngine.playClick();
+                  onOpenGuild();
+                }}
+                data-testid="nav-guild-btn"
+                aria-label={t(lang, 'guildMenuLabel')}
+                className="relative w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+              >
+                <Shield className="w-4 h-4 shrink-0 text-amber-300" />
+                <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'guildMenuLabel')}</span>
+                {pendingGuildBadgeCount > 0 && (
+                  <span
+                    data-testid="guild-dock-badge"
+                    className="absolute top-1 right-1 sm:static min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center shadow"
+                  >
+                    {pendingGuildBadgeCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  audioEngine.playClick();
                   onOpenFriends();
                 }}
                 data-testid="nav-friends-btn"
                 aria-label={t(lang, 'friends')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Users className="w-4 h-4 shrink-0 text-[#e2d6be]" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'friends')}</span>
@@ -694,7 +754,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-leaderboard-btn"
                 aria-label={t(lang, 'leaderboard')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-red-400/25 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-red-400/25 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Trophy className="w-4 h-4 shrink-0 text-amber-400" />
                 <span className="sm:hidden truncate max-w-full whitespace-nowrap">
@@ -713,7 +773,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-shop-btn"
                 aria-label={t(lang, 'shop')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl neu-btn-gold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[10px] sm:text-sm font-black leading-normal cursor-pointer"
+                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl neu-btn-gold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-black leading-normal cursor-pointer"
               >
                 <ShoppingBag className="w-4 h-4 shrink-0 text-zinc-950" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'shop')}</span>

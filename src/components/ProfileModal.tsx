@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Award, BarChart3, Camera, Check, Copy, Eye, ImagePlus, Layers, Lock, Sparkles, Trash2, X, ZoomIn } from 'lucide-react';
+import { Award, BarChart3, Camera, Check, Copy, Eye, ImagePlus, Layers, Lock, Settings, Shield, Sparkles, ThumbsUp, Trash2, X, ZoomIn } from 'lucide-react';
 import {
   AVATAR_EXPORT_SIZE,
   computeSquareCropRect,
@@ -16,14 +16,14 @@ import {
 } from '../game/backgrounds.ts';
 import { AVATAR_ASSETS, SHOP_CATALOG } from '../game/constants.ts';
 import { formatPlayerId, stripPlayerId } from '../game/playerId.ts';
-import { normalizePlayerStats } from '../game/rank.ts';
+import { getRankFromPoints, normalizePlayerStats } from '../game/rank.ts';
 import type { UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { fetchSupabaseMatchHistory } from '../services/supabase.ts';
 import { t, type Language } from '../services/i18n.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { ProfileBackgroundLayer } from './ProfileBackgroundLayer.tsx';
-import { RankBadge } from './RankBadge.tsx';
+import { RankShieldIcon } from './RankBadge.tsx';
 import { isTierAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
 
 interface MatchHistoryItem {
@@ -55,6 +55,7 @@ interface ProfileModalProps {
   onSaveProfile: (payload: SaveProfilePayload) => Promise<void>;
   onEquipBackground?: (backgroundId: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenRankTiers?: () => void;
+  onOpenGuild?: () => void;
   onClose: () => void;
 }
 
@@ -68,6 +69,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onSaveProfile,
   onEquipBackground,
   onOpenRankTiers,
+  onOpenGuild,
   onClose,
 }) => {
   const isId = language === 'id';
@@ -136,6 +138,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const stats = normalizePlayerStats(profile.stats);
+  const rank = getRankFromPoints(profile.rankPoints ?? 0);
   const ownedBackgrounds = normalizeOwnedBackgrounds(profile.ownedBackgrounds);
   const activeBackgroundId = resolveEquippedBackground(profile.equippedBackground, ownedBackgrounds);
   const displayedBackgroundId = previewBackgroundId || activeBackgroundId;
@@ -362,19 +365,62 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
         {/* Scrollable Content Body */}
         <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
-          {/* Redesigned Luxury Player Dossier Header */}
+          {/* Redesigned Luxury Player Dossier Banner */}
           <div
             data-testid="profile-dossier-card"
-            className="relative overflow-hidden rounded-2xl border border-white/14 p-4 sm:p-5 shadow-inner"
+            className="relative overflow-hidden rounded-2xl border border-amber-400/40 bg-[#0b0d13] shadow-[0_12px_32px_rgba(0,0,0,0.45)]"
           >
             <ProfileBackgroundLayer
               backgroundId={displayedBackgroundId}
-              variant="card"
+              variant="hero"
               scrim
               className="absolute inset-0 rounded-2xl"
             />
+
+            {/* Top Metallic Brass Bar Strip */}
+            <div className="relative z-10 flex items-center justify-between gap-2 px-4 py-2 bg-gradient-to-r from-[#171923]/95 via-[#1f1c14]/90 to-[#171923]/95 border-b border-amber-400/25">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="font-display text-[11px] font-black tracking-[0.16em] text-amber-300 uppercase whitespace-nowrap">
+                  ZENN <span className="text-[#f8f5ee]">DOSSIER</span>
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/12 text-[9px] font-bold text-zinc-200 shrink-0">
+                  {providerLabel}
+                </span>
+                {onOpenGuild ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      audioEngine.playClick();
+                      onOpenGuild();
+                    }}
+                    className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400/12 hover:bg-amber-400/22 border border-amber-300/35 text-[10px] font-bold text-amber-200 truncate cursor-pointer transition-colors"
+                  >
+                    <Shield className="w-3 h-3 text-amber-300 shrink-0" />
+                    <span className="truncate">
+                      {profile.guildName && profile.guildTag
+                        ? `[${profile.guildTag}] ${profile.guildName}`
+                        : t(language, 'noGuildYetLabel')}
+                    </span>
+                  </button>
+                ) : null}
+              </div>
+
+              <button
+                type="button"
+                aria-label={t(language, 'customizeTab')}
+                title={t(language, 'customizeTab')}
+                onClick={() => {
+                  audioEngine.playClick();
+                  setActiveTab('customize');
+                }}
+                className="w-7 h-7 rounded-lg bg-black/50 hover:bg-amber-400/20 border border-white/15 hover:border-amber-300/45 flex items-center justify-center text-[#e2d6be] hover:text-amber-200 cursor-pointer transition-colors shrink-0"
+              >
+                <Settings className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
             {previewBackgroundId && (
-              <div className="relative z-10 mb-2.5 flex items-center justify-between gap-2 rounded-xl bg-black/60 border border-amber-300/40 px-3 py-1.5 text-[11px]">
+              <div className="relative z-10 mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl bg-black/65 border border-amber-300/40 px-3 py-1.5 text-[11px]">
                 <span className="font-bold text-amber-200 flex items-center gap-1.5 min-w-0">
                   <Eye className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span className="truncate">
@@ -393,55 +439,98 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 </button>
               </div>
             )}
-            <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4 min-w-0">
-                <PlayerAvatar
-                  avatarId={avatar}
-                  customAvatarUrl={customAvatarUrl}
-                  frameId={frame}
-                  username={username || profile.username}
-                  size="xl"
-                />
-                <div className="space-y-1.5 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-display text-xl font-black text-[#f8f5ee] truncate drop-shadow-sm">
-                      {username || profile.username}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-black/50 border border-amber-300/40 text-[10px] font-mono-tabular font-black text-amber-300">
-                      LV.{profile.level}
-                    </span>
+
+            {/* Main Horizontal Dossier Body */}
+            <div className="relative z-10 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-5">
+              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
+                {/* Left Avatar + LV Plaque */}
+                <div className="flex flex-col items-center gap-1.5 shrink-0">
+                  <PlayerAvatar
+                    avatarId={avatar}
+                    customAvatarUrl={customAvatarUrl}
+                    frameId={frame}
+                    username={username || profile.username}
+                    size="xl"
+                  />
+                  <span className="px-2.5 py-0.5 rounded-md bg-black/75 border border-amber-300/50 text-[10px] font-mono-tabular font-black text-amber-300 shadow">
+                    LV.{profile.level}
+                  </span>
+                </div>
+
+                {/* Center Identity Info */}
+                <div className="space-y-1.5 min-w-0 flex-1">
+                  <div className="font-display text-lg sm:text-2xl font-black text-[#f8f5ee] truncate drop-shadow-sm">
+                    {username || profile.username}
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-xs font-mono-tabular font-bold text-[#e2d6be] drop-shadow-sm">
-                      {t(language, 'playerIdLabel')}: <span className="text-amber-300">{formatPlayerId(profile.playerId)}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyId()}
-                      className="px-2 py-0.5 rounded-md bg-black/45 hover:bg-black/65 border border-white/15 text-[11px] font-bold text-[#f4f1ea] flex items-center gap-1 cursor-pointer transition-colors"
-                    >
-                      {copiedId ? <Check className="w-3 h-3 text-amber-300" /> : <Copy className="w-3 h-3" />}
-                      <span>{copiedId ? t(language, 'copied') : t(language, 'copyId')}</span>
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    <RankBadge rankPoints={profile.rankPoints ?? 0} size="sm" showPoints language={language} />
-                    {onOpenRankTiers && (
-                      <button
-                        type="button"
-                        data-testid="profile-rank-tiers-btn"
-                        onClick={() => {
-                          audioEngine.playClick();
-                          onOpenRankTiers();
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-black/50 hover:bg-amber-400/20 border border-amber-300/40 text-[11px] font-bold text-amber-200 flex items-center gap-1 cursor-pointer transition-colors"
-                      >
-                        <Award className="w-3.5 h-3.5 text-amber-300" />
-                        <span>{t(language, 'viewRankTiers')}</span>
-                      </button>
+
+                  <div className="flex items-center gap-1.5 text-xs font-bold truncate">
+                    <Shield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    {profile.guildName && profile.guildTag ? (
+                      <span className="text-amber-200 truncate">
+                        [{profile.guildTag}] {profile.guildName}
+                      </span>
+                    ) : (
+                      <span className="text-[#c5b9a3] truncate">{t(language, 'noGuildYetLabel')}</span>
                     )}
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/50 border border-sky-300/30 text-xs font-mono-tabular font-black text-sky-200">
+                      <ThumbsUp className="w-3.5 h-3.5 text-sky-300" />
+                      <span data-testid="profile-likes-count">{(profile.likesCount ?? 0).toLocaleString()}</span>
+                      <span className="text-[10px] font-sans font-bold text-sky-200/80">
+                        {t(language, 'likesLabel')}
+                      </span>
+                    </span>
+
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-tabular font-bold text-[#e2d6be]">
+                      <span>
+                        ID: <span className="text-amber-300">{formatPlayerId(profile.playerId)}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyId()}
+                        aria-label={t(language, 'copyId')}
+                        title={t(language, 'copyId')}
+                        className="p-0.5 rounded hover:bg-white/15 text-[#f4f1ea] hover:text-amber-300 cursor-pointer transition-colors"
+                      >
+                        {copiedId ? <Check className="w-3.5 h-3.5 text-amber-300" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
                 </div>
+              </div>
+
+              {/* Right Rank Crest Medallion */}
+              <div className="flex flex-col items-center gap-1.5 shrink-0">
+                {onOpenRankTiers ? (
+                  <button
+                    type="button"
+                    data-testid="profile-rank-tiers-btn"
+                    onClick={() => {
+                      audioEngine.playClick();
+                      onOpenRankTiers();
+                    }}
+                    title={`${rank.label} (${rank.points} RP)`}
+                    aria-label={`${rank.label} — ${t(language, 'viewRankTiers')}`}
+                    className="group flex flex-col items-center gap-1.5 cursor-pointer"
+                  >
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-black/60 group-hover:bg-black/80 border border-amber-300/45 group-hover:border-amber-300/85 flex items-center justify-center shadow-[0_0_24px_rgba(245,158,11,0.18)] transition-all">
+                      <RankShieldIcon tier={rank.tier} className="w-10 h-10 sm:w-11 sm:h-11 drop-shadow" />
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-black/60 border border-amber-300/35 text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                      {t(language, 'viewRankTiers')}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    title={`${rank.label} (${rank.points} RP)`}
+                    aria-label={rank.label}
+                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-black/60 border border-amber-300/40 flex items-center justify-center shadow-inner"
+                  >
+                    <RankShieldIcon tier={rank.tier} className="w-10 h-10 sm:w-11 sm:h-11 drop-shadow" />
+                  </div>
+                )}
               </div>
             </div>
           </div>

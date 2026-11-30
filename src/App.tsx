@@ -4,6 +4,7 @@ import { DailyRewardModal } from './components/DailyRewardModal.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { FriendsModal } from './components/FriendsModal.tsx';
 import { GameView, type OnlineMatchInit } from './components/GameView.tsx';
+import { GuildModal } from './components/GuildModal.tsx';
 import { LeaderboardModal } from './components/LeaderboardModal.tsx';
 import { MainMenu } from './components/MainMenu.tsx';
 import { PracticeSetupModal, type PracticeLaunchConfig, type PracticeSubMode } from './components/PracticeSetupModal.tsx';
@@ -25,6 +26,7 @@ import { extractRoomCode } from './game/roomCode.ts';
 import type {
   AiDifficulty,
   GameVariant,
+  GuildDetail,
   OnlineParticipantMeta,
   RankTier,
   ShopItemDef,
@@ -57,6 +59,7 @@ import {
   updateSupabaseSettings,
   uploadCustomAvatarToSupabaseStorage,
 } from './services/supabase.ts';
+import { fetchMyGuildStateViaSupabase } from './services/supabaseGuilds.ts';
 import {
   respondSupabaseRoomInvite,
   restoreActiveSupabaseSession,
@@ -71,6 +74,7 @@ type ActiveModal =
   | 'ranked'
   | 'practice_setup'
   | 'friends'
+  | 'guild'
   | 'shop'
   | 'leaderboard'
   | 'profile'
@@ -141,6 +145,7 @@ export function AppContent() {
 
   const [settings, setSettings] = useState<UserSettings>(() => loadLocalSettings(DEFAULT_SETTINGS));
   const [modal, setModal] = useState<ActiveModal>(null);
+  const [pendingGuildBadgeCount, setPendingGuildBadgeCount] = useState(0);
   const [profileInitialTab, setProfileInitialTab] = useState<'stats' | 'customize'>('stats');
   const [promotionBanner, setPromotionBanner] = useState<RankPromotionTransition | null>(null);
   const lastObservedRankRef = useRef<number | null>(null);
@@ -170,6 +175,33 @@ export function AppContent() {
     entryFee: number;
     from: { uid: string; username: string; avatar: string };
   } | null>(null);
+
+  const refreshMyGuildSummary = useCallback(async (uid: string) => {
+    try {
+      const res = await fetchMyGuildStateViaSupabase();
+      if (!res.ok) return;
+      const myMember = res.guild?.members.find((m) => m.userId === uid);
+      const isManager =
+        res.myRole === 'leader' || res.myRole === 'acting_leader' || res.myRole === 'admin';
+      const badgeCount =
+        res.incomingInvites.length + (isManager ? res.guild?.pendingRequests.length ?? 0 : 0);
+      setPendingGuildBadgeCount(badgeCount);
+      setProfile((prev) =>
+        prev && prev.uid === uid
+          ? {
+              ...prev,
+              likesCount: res.likesCount,
+              guildId: res.guild ? res.guild.id : null,
+              guildName: res.guild ? res.guild.name : null,
+              guildTag: res.guild ? res.guild.tag : null,
+              guildRole: myMember ? myMember.role : null,
+            }
+          : prev,
+      );
+    } catch {
+      // Silently ignore if guild migration is not yet applied in Supabase
+    }
+  }, []);
 
   // Sync body[data-state] for observability
   useEffect(() => {
@@ -239,6 +271,12 @@ export function AppContent() {
       setProfile(syncedProfile);
       setScreen('menu');
 
+      if (supabaseBacked) {
+        void refreshMyGuildSummary(syncedProfile.uid);
+      } else {
+        setPendingGuildBadgeCount(0);
+      }
+
       if (inviteRoomParam) {
         setPendingRoomCode(inviteRoomParam);
         setAutoJoinRoom(true);
@@ -256,7 +294,7 @@ export function AppContent() {
         }
       }
     },
-    [inviteRoomParam],
+    [inviteRoomParam, refreshMyGuildSummary],
   );
 
   // Handle splash completion & check active Supabase session (Google, Email, or Anonymous)
@@ -478,6 +516,9 @@ export function AppContent() {
         });
         if (rpcRes.ok && rpcRes.profile) {
           setProfile(rpcRes.profile);
+          if (curProf.guildId) {
+            void refreshMyGuildSummary(curProf.uid);
+          }
           return {
             xpEarned: rpcRes.xpEarned || 0,
             coinsEarned: rpcRes.coinsEarned || 0,
@@ -506,7 +547,7 @@ export function AppContent() {
         ratingDelta: settled.ratingDelta,
       };
     },
-    [isSupabaseAccount, practiceConfig.variant, token],
+    [isSupabaseAccount, practiceConfig.variant, refreshMyGuildSummary, token],
   );
 
   const handleLogout = async () => {
@@ -516,6 +557,7 @@ export function AppContent() {
     }
     setToken('');
     setIsSupabaseAccount(false);
+    setPendingGuildBadgeCount(0);
     lastObservedRankRef.current = null;
     setPromotionBanner(null);
     setProfile(null);
@@ -561,6 +603,9 @@ export function AppContent() {
             setPromotionBanner(transition);
           }
           setProfile(next);
+          if (isSupabaseAccount && next.guildId && next.matches !== profile.matches) {
+            void refreshMyGuildSummary(next.uid);
+          }
           if (!isSupabaseAccount && token) {
             saveStoredGuestSession(token, next);
           }
@@ -625,6 +670,8 @@ export function AppContent() {
           setModal('practice_setup');
         }}
         onOpenFriends={() => setModal('friends')}
+        onOpenGuild={() => setModal('guild')}
+        pendingGuildBadgeCount={pendingGuildBadgeCount}
         onOpenShop={(initialTab = 'cue') => {
           setShopTab(initialTab);
           setModal('shop');
@@ -799,6 +846,35 @@ export function AppContent() {
         />
       )}
 
+      {modal === 'guild' && (
+        <GuildModal
+          profile={profile}
+          language={settings.language}
+          isSupabaseAccount={isSupabaseAccount}
+          onProfileUpdate={(next) => {
+            setProfile(next);
+            if (!isSupabaseAccount && token) {
+              saveStoredGuestSession(token, next);
+            }
+          }}
+          onMyGuildSynced={(guild: GuildDetail | null, likesCount?: number) => {
+            const isManager =
+              guild && profile
+                ? guild.members.some(
+                    (m) =>
+                      m.userId === profile.uid &&
+                      (m.role === 'leader' || m.role === 'acting_leader' || m.role === 'admin'),
+                  )
+                : false;
+            setPendingGuildBadgeCount(isManager && guild ? guild.pendingRequests.length : 0);
+            if (typeof likesCount === 'number') {
+              setProfile((prev) => (prev ? { ...prev, likesCount } : prev));
+            }
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
       {modal === 'profile' && (
         <ProfileModal
           profile={profile}
@@ -809,6 +885,7 @@ export function AppContent() {
           onSaveProfile={handleSaveProfile}
           onEquipBackground={handleEquipBackground}
           onOpenRankTiers={() => setModal('rank')}
+          onOpenGuild={() => setModal('guild')}
           onClose={() => setModal(null)}
         />
       )}

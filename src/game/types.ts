@@ -202,6 +202,101 @@ export interface PlayerStatsSummary {
   vsBots: PlayerStatsBreakdown;
 }
 
+export type GuildType = 'competitive' | 'casual';
+export type GuildAcceptanceMode = 'auto' | 'manual';
+export type GuildRole = 'leader' | 'acting_leader' | 'admin' | 'member';
+
+export interface GuildSummary {
+  id: string;
+  guildCode: string;
+  name: string;
+  tag: string;
+  emblemId: string;
+  slogan: string;
+  location: string;
+  guildType: GuildType;
+  acceptanceMode: GuildAcceptanceMode;
+  minLevel: number;
+  minTier: RankTier | null;
+  leaderId: string;
+  leaderName?: string;
+  leaderAvatar?: string;
+  leaderFrame?: string;
+  capacity: number;
+  memberCount: number;
+  activityPoints: number;
+  onlineCount?: number;
+  hasPendingRequest?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GuildMember {
+  userId: string;
+  playerId: string;
+  username: string;
+  avatar: string;
+  customAvatarUrl?: string;
+  frame: string;
+  equippedBackground: string;
+  level: number;
+  rankPoints: number;
+  likesCount: number;
+  likedByMe?: boolean;
+  role: GuildRole;
+  activityPoints: number;
+  online: boolean;
+  joinedAt: string;
+}
+
+export interface GuildJoinRequest {
+  id: string;
+  guildId: string;
+  userId: string;
+  playerId: string;
+  username: string;
+  avatar: string;
+  customAvatarUrl?: string;
+  frame: string;
+  level: number;
+  rankPoints: number;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: string;
+}
+
+export interface GuildInvite {
+  id: string;
+  guildId: string;
+  guildCode: string;
+  guildName: string;
+  guildTag: string;
+  emblemId: string;
+  guildType: GuildType;
+  invitedByName: string;
+  memberCount: number;
+  capacity: number;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+}
+
+export interface GuildActivityEntry {
+  id: string;
+  guildId: string;
+  userId: string;
+  username: string;
+  matchId: string;
+  gameMode: string;
+  won: boolean;
+  pointsDelta: number;
+  createdAt: string;
+}
+
+export interface GuildDetail extends GuildSummary {
+  members: GuildMember[];
+  pendingRequests: GuildJoinRequest[];
+  activityLogs: GuildActivityEntry[];
+}
+
 export interface UserProfile {
   uid: string;
   playerId: string;
@@ -231,6 +326,11 @@ export interface UserProfile {
   stats: PlayerStatsSummary;
   dailyStreak: number;
   lastDailyClaim: string;
+  likesCount?: number;
+  guildId?: string | null;
+  guildName?: string | null;
+  guildTag?: string | null;
+  guildRole?: GuildRole | null;
   online?: boolean;
   createdAt: string;
   updatedAt: string;

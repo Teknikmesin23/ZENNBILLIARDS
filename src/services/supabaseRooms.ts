@@ -118,6 +118,7 @@ export interface SupabaseMatchDoc {
   rules: MatchRulesState;
   lastAction: SupabaseMatchAction;
   aimState?: SupabaseAimState;
+  serverVerified?: boolean;
   rematchStatus?: 'none' | 'pending' | 'accepted' | 'declined' | 'expired';
   rematchRequesterUid?: string;
   rematchExpiresAt?: number;
@@ -189,6 +190,7 @@ export interface ActiveSupabaseMatchInit {
   rules: MatchRulesState;
   realtimeSync?: boolean;
   realtimeRoomCode?: string;
+  serverVerified?: boolean;
   playerA: OnlineParticipantMeta;
   playerB: OnlineParticipantMeta;
   playerA2?: OnlineParticipantMeta;
@@ -1389,6 +1391,7 @@ function mapMatchStateRow(row: Record<string, unknown>): SupabaseMatchDoc {
     rules: (row.rules as MatchRulesState) || createInitialRulesState('A', '8ball', '1v1'),
     lastAction: (row.last_action as SupabaseMatchAction) || defaultAction,
     aimState: (row.aim_state as SupabaseAimState | undefined) ?? undefined,
+    serverVerified: Boolean(row.server_verified),
     rematchStatus: (row.rematch_status as SupabaseMatchDoc['rematchStatus']) || 'none',
     rematchRequesterUid: row.rematch_requester_uid ? String(row.rematch_requester_uid) : undefined,
     rematchExpiresAt: typeof row.rematch_expires_at === 'number' ? row.rematch_expires_at : undefined,
@@ -1455,6 +1458,7 @@ export function buildRestoredMatchInit(
     ...(loaded.playerA2Info ? { playerA2: loaded.playerA2Info } : {}),
     ...(loaded.playerB2Info ? { playerB2: loaded.playerB2Info } : {}),
     realtimeSync: true,
+    serverVerified: Boolean(loaded.serverVerified),
     ...(inferredCode ? { realtimeRoomCode: inferredCode } : {}),
   };
 }

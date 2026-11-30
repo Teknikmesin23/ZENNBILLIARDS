@@ -175,8 +175,10 @@ test('parseOnlineMatchSettlementPayload handles paused Ranked settlement and ver
 
 import {
   parseClaimTierRewardPayload,
+  parseDailyRewardPayload,
   parseEnsureStarterStatePayload,
   parseEquipBackgroundPayload,
+  parseShopMutationPayload,
 } from './supabaseHelpers.ts';
 
 test('new profile defaults to 15000 starter coins and Starter Background while preserving existing DB backgrounds', () => {
@@ -205,22 +207,27 @@ test('new profile defaults to 15000 starter coins and Starter Background while p
   assert.equal(promotedPlayer.equippedBackground, 'bg_gold');
   assert.deepEqual(promotedPlayer.ownedBackgrounds, ['bg_starter', 'bg_gold']);
   assert.deepEqual(promotedPlayer.claimedTierRewards, ['Gold']);
+  assert.ok(promotedPlayer.ownedItems.includes('cue_tier_gold'));
+  assert.ok(promotedPlayer.ownedItems.includes('effect_tier_gold'));
   assert.ok(promotedPlayer.ownedItems.includes('avatar_tier_gold'));
   assert.ok(promotedPlayer.ownedItems.includes('frame_royal_gold'));
 });
 
-test('starter state, background equip, and tier reward RPC parsers enforce server validation', () => {
+test('starter state, background equip, shop, daily, and tier reward RPC parsers enforce server validation', () => {
   const starter = parseEnsureStarterStatePayload({
     ok: true,
     coins: 15000,
     active_background: 'bg_starter',
     owned_backgrounds: ['bg_starter'],
+    owned_items: ['cue_basic', 'cue_wooden'],
+    equipped_cue: 'cue_wooden',
     highest_rank_points: 0,
     claimed_tier_rewards: [],
   });
   assert.equal(starter.ok, true);
   assert.equal(starter.coins, 15000);
   assert.equal(starter.activeBackground, 'bg_starter');
+  assert.equal(starter.equippedCue, 'cue_wooden');
 
   const equipDenied = parseEquipBackgroundPayload({
     ok: false,
@@ -240,19 +247,46 @@ test('starter state, background equip, and tier reward RPC parsers enforce serve
 
   const claimOk = parseClaimTierRewardPayload({
     ok: true,
-    tier: 'Gold',
-    background_id: 'bg_gold',
-    coins_awarded: 1500,
-    coins: 16500,
-    owned_backgrounds: ['bg_starter', 'bg_gold'],
+    tier: 'Grandmaster',
+    background_id: 'bg_grandmaster',
+    coins_awarded: 150000,
+    coins: 165000,
+    granted_items: ['cue_tier_grandmaster', 'table_tier_grandmaster'],
+    catchup_items: ['cue_tier_gold'],
+    owned_backgrounds: ['bg_starter', 'bg_grandmaster'],
     active_background: 'bg_starter',
-    claimed_tier_rewards: ['Gold'],
-    highest_rank_points: 320,
+    claimed_tier_rewards: ['Grandmaster'],
+    highest_rank_points: 6250,
   });
   assert.equal(claimOk.ok, true);
-  assert.equal(claimOk.backgroundId, 'bg_gold');
-  assert.equal(claimOk.coins, 16500);
-  assert.deepEqual(claimOk.claimedTierRewards, ['Gold']);
+  assert.equal(claimOk.backgroundId, 'bg_grandmaster');
+  assert.equal(claimOk.coins, 165000);
+  assert.deepEqual(claimOk.grantedItems, ['cue_tier_grandmaster', 'table_tier_grandmaster']);
+  assert.deepEqual(claimOk.catchupItems, ['cue_tier_gold']);
+
+  const shopOk = parseShopMutationPayload({
+    ok: true,
+    item_id: 'cue_royal_gold',
+    coins: 40000,
+    coins_spent: 60000,
+    owned_items: ['cue_basic', 'cue_royal_gold'],
+    equipped_cue: 'cue_royal_gold',
+  });
+  assert.equal(shopOk.ok, true);
+  assert.equal(shopOk.coins, 40000);
+  assert.equal(shopOk.equippedCue, 'cue_royal_gold');
+
+  const dailyOk = parseDailyRewardPayload({
+    ok: true,
+    reward_coins: 5000,
+    streak: 3,
+    last_daily_claim: '2026-11-30',
+    coins: 20000,
+  });
+  assert.equal(dailyOk.ok, true);
+  assert.equal(dailyOk.rewardCoins, 5000);
+  assert.equal(dailyOk.streak, 3);
+  assert.equal(dailyOk.coins, 20000);
 });
 
 

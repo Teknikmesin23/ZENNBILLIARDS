@@ -118,13 +118,19 @@ test('Completed match stats track 8 Ball, 9 Ball, Ranked, vs Players, and vs Bot
 
 import {
   applyClaimTierReward,
+  computeAntiFarmDampenedDelta,
+  formatRankedRpReason,
   formatRankTierRange,
   getClaimableTierRewardsCount,
   getDivisionProgressState,
+  getGrandmasterCatchupPack,
   getNextRankStep,
   getRankedWinRatePct,
+  getTierRewardItemIds,
   getTierRewardStatus,
   RANK_TIER_REWARDS,
+  RANKED_MAX_LOSS_DELTA,
+  RANKED_MAX_WIN_DELTA,
 } from './rank.ts';
 import type { UserProfile } from './types.ts';
 
@@ -152,8 +158,12 @@ test('Rank Hub helpers resolve division state, next step, tier ranges, and ranke
   );
 });
 
-test('Tier Promotion Rewards verify peak RP eligibility, grant coins + avatar + frame, and block duplicate claims', () => {
+test('Tier Promotion Rewards verify peak RP eligibility, grant cue + extras + coins + avatar + frame, and block duplicates', () => {
   assert.equal(RANK_TIER_REWARDS.length, 6);
+  for (const reward of RANK_TIER_REWARDS) {
+    assert.ok(reward.cueId, `Missing cueId for ${reward.tier}`);
+    assert.ok(getTierRewardItemIds(reward.tier).length >= 3, `${reward.tier} must unlock cue + avatar + frame + extras`);
+  }
 
   const baseProfile: UserProfile = {
     uid: 'u_test',
@@ -165,6 +175,8 @@ test('Tier Promotion Rewards verify peak RP eligibility, grant coins + avatar + 
     equippedTable: 'table_tournament_blue',
     equippedEffect: 'effect_classic',
     ownedItems: ['cue_basic', 'table_tournament_blue', 'avatar_ace', 'frame_bronze'],
+    ownedBackgrounds: ['bg_starter'],
+    equippedBackground: 'bg_starter',
     level: 1,
     xp: 0,
     coins: 1000,
@@ -194,13 +206,87 @@ test('Tier Promotion Rewards verify peak RP eligibility, grant coins + avatar + 
   const platClaim = applyClaimTierReward(baseProfile, 'Platinum');
   assert.equal(platClaim.ok, true);
   if (platClaim.ok) {
-    assert.equal(platClaim.profile.coins, 4500);
+    assert.equal(platClaim.profile.coins, 15000);
+    assert.ok(platClaim.profile.ownedItems.includes('cue_tier_platinum'));
+    assert.ok(platClaim.profile.ownedItems.includes('effect_tier_platinum'));
     assert.ok(platClaim.profile.ownedItems.includes('avatar_tier_platinum'));
     assert.ok(platClaim.profile.ownedItems.includes('frame_platinum_prism'));
+    assert.ok(platClaim.profile.ownedBackgrounds?.includes('bg_platinum'));
     assert.deepEqual(platClaim.profile.claimedTierRewards, ['Platinum']);
     assert.equal(getClaimableTierRewardsCount(platClaim.profile), 2);
 
     const dupAttempt = applyClaimTierReward(platClaim.profile, 'Platinum');
     assert.equal(dupAttempt.ok, false);
   }
+});
+
+test('Reaching Grandmaster grants 7-category Limited Edition package plus all unowned lower-tier rewards FREE without duplicates', () => {
+  const gmProfile: UserProfile = {
+    uid: 'u_gm',
+    playerId: '987654321',
+    username: 'GrandZenn',
+    avatar: 'avatar_ace',
+    frame: 'frame_bronze',
+    equippedCue: 'cue_basic',
+    equippedTable: 'table_tournament_blue',
+    equippedEffect: 'effect_classic',
+    ownedItems: ['cue_basic', 'cue_tier_silver', 'avatar_tier_silver', 'frame_silver_crest'],
+    ownedBackgrounds: ['bg_starter', 'bg_silver'],
+    equippedBackground: 'bg_silver',
+    level: 20,
+    xp: 0,
+    coins: 20000,
+    rating: 2100,
+    rankPoints: 6250,
+    highestRankPoints: 6250,
+    claimedTierRewards: ['Silver'],
+    wins: 50,
+    losses: 10,
+    matches: 60,
+    stats: createEmptyPlayerStats(),
+    dailyStreak: 1,
+    lastDailyClaim: '',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const res = applyClaimTierReward(gmProfile, 'Grandmaster');
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.profile.coins, 170000);
+    const fullPack = getGrandmasterCatchupPack();
+    for (const id of fullPack.itemIds) {
+      assert.ok(res.profile.ownedItems.includes(id), `Missing catch-up or GM item ${id}`);
+    }
+    for (const bg of fullPack.backgroundIds) {
+      assert.ok(res.profile.ownedBackgrounds?.includes(bg), `Missing catch-up or GM bg ${bg}`);
+    }
+    // Silver items already owned should not appear in catchupItemIds
+    assert.equal(res.catchupItemIds.includes('cue_tier_silver'), false);
+    assert.ok(res.catchupItemIds.includes('cue_tier_gold'));
+    assert.ok(res.catchupItemIds.includes('table_tier_diamond'));
+    assert.ok(res.catchupItemIds.includes('venue_tier_master'));
+    assert.equal(new Set(res.profile.ownedItems).size, res.profile.ownedItems.length, 'No duplicate ownedItems');
+  }
+});
+
+test('Human RP bounds, anti-farm dampening, and RP breakdown strings remain balanced', () => {
+  const giantWin = computeHumanRankedDelta(0, 6500, true);
+  const giantLoss = computeHumanRankedDelta(6500, 0, false);
+  assert.ok(giantWin <= RANKED_MAX_WIN_DELTA && giantWin >= 12);
+  assert.ok(giantLoss >= RANKED_MAX_LOSS_DELTA && giantLoss < 0);
+
+  assert.equal(computeAntiFarmDampenedDelta(30, 1), 30);
+  assert.ok(computeAntiFarmDampenedDelta(30, 2) < 30);
+  assert.equal(computeAntiFarmDampenedDelta(30, 5), 0);
+  assert.equal(computeAntiFarmDampenedDelta(-20, 5), -20, 'Losses are never dampened');
+
+  const unverifiedReason = formatRankedRpReason({
+    won: true,
+    rpDelta: 0,
+    playerRankBefore: 300,
+    serverVerified: false,
+    language: 'en',
+  });
+  assert.ok(unverifiedReason.includes('not server-verified'));
 });

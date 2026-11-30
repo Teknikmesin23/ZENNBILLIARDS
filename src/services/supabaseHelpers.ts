@@ -12,7 +12,8 @@ import {
   isFormattedNineDigitPlayerId,
 } from '../game/playerId.ts';
 import {
-  getRankTierReward,
+  getGrandmasterCatchupPack,
+  getTierRewardItemIds,
   normalizeClaimedTierRewards,
   normalizePlayerStats,
 } from '../game/rank.ts';
@@ -192,12 +193,13 @@ export function mapProfileRowToUserProfile(
     Array.isArray(dbClaimedRewardsRaw) ? dbClaimedRewardsRaw : extras.claimedTierRewards,
   );
 
-  const tierUnlockedGear = claimedTierRewards.flatMap((tier) => {
-    const rew = getRankTierReward(tier);
-    return [rew.avatarId, rew.frameId];
-  });
+  const tierUnlockedGear = claimedTierRewards.flatMap((tier) => getTierRewardItemIds(tier));
+  if (claimedTierRewards.includes('Grandmaster')) {
+    tierUnlockedGear.push(...getGrandmasterCatchupPack().itemIds);
+  }
 
-  const ownedRaw = extras.ownedItems ?? row.owned_items ?? row.ownedItems;
+  const dbOwnedRaw = row.owned_items ?? row.ownedItems;
+  const ownedRaw = Array.isArray(dbOwnedRaw) && dbOwnedRaw.length > 0 ? dbOwnedRaw : extras.ownedItems;
   const ownedItems = Array.isArray(ownedRaw) && ownedRaw.length > 0
     ? Array.from(new Set([...DEFAULT_FREE_OWNED_ITEMS, ...tierUnlockedGear, ...ownedRaw.map(String)]))
     : Array.from(new Set([...DEFAULT_FREE_OWNED_ITEMS, ...tierUnlockedGear]));
@@ -248,9 +250,9 @@ export function mapProfileRowToUserProfile(
     username,
     authProvider,
     location: sanitizePlayerLocation(extras.location ?? row.location),
-    avatar: extras.avatar || dbAvatarPreset || str('avatar', 'avatar', 'avatar_ace'),
+    avatar: extras.avatar || dbAvatarPreset || str('equipped_avatar', 'equippedAvatar', str('avatar', 'avatar', 'avatar_ace')),
     customAvatarUrl,
-    frame: extras.frame || str('frame', 'frame', 'frame_bronze'),
+    frame: extras.frame || str('equipped_frame', 'equippedFrame', str('frame', 'frame', 'frame_bronze')),
     equippedBackground,
     ownedBackgrounds,
     equippedCue: extras.equippedCue || str('equipped_cue', 'equippedCue', 'cue_basic'),
@@ -396,6 +398,9 @@ export interface OnlineMatchSettlementResult {
   code?: string;
   serverVerified?: boolean;
   alreadySettled?: boolean;
+  rpBefore?: number;
+  rpAfter?: number;
+  antiFarmDampened?: boolean;
   rankPoints?: number;
   rankPointsDelta?: number;
   coins?: number;
@@ -417,6 +422,8 @@ export function parseOnlineMatchSettlementPayload(data: unknown): OnlineMatchSet
       ok: false,
       code,
       serverVerified,
+      rpBefore: typeof payload.rp_before === 'number' ? payload.rp_before : undefined,
+      rpAfter: typeof payload.rp_after === 'number' ? payload.rp_after : undefined,
       error: String(payload.error || 'Match settlement rejected'),
     };
   }
@@ -426,6 +433,9 @@ export function parseOnlineMatchSettlementPayload(data: unknown): OnlineMatchSet
     code,
     serverVerified,
     alreadySettled: Boolean(payload.already_settled),
+    rpBefore: typeof payload.rp_before === 'number' ? payload.rp_before : undefined,
+    rpAfter: typeof payload.rp_after === 'number' ? payload.rp_after : undefined,
+    antiFarmDampened: typeof payload.anti_farm_dampened === 'boolean' ? payload.anti_farm_dampened : undefined,
     rankPoints: typeof payload.rank_points === 'number' ? payload.rank_points : undefined,
     rankPointsDelta: typeof payload.rank_points_delta === 'number' ? payload.rank_points_delta : undefined,
     coins: typeof payload.coins === 'number' ? payload.coins : undefined,
@@ -439,6 +449,15 @@ export interface StarterStateRpcResult {
   coins?: number;
   activeBackground: ProfileBackgroundId;
   ownedBackgrounds: ProfileBackgroundId[];
+  ownedItems?: string[];
+  equippedCue?: string;
+  equippedTable?: string;
+  equippedVenue?: string;
+  equippedFrame?: string;
+  equippedEffect?: string;
+  equippedAvatar?: string;
+  dailyStreak?: number;
+  lastDailyClaim?: string;
   highestRankPoints?: number;
   claimedTierRewards: RankTier[];
   error?: string;
@@ -471,6 +490,18 @@ export function parseEnsureStarterStatePayload(data: unknown): StarterStateRpcRe
     coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
     ownedBackgrounds: owned,
     activeBackground: resolveEquippedBackground(p.active_background, owned),
+    ownedItems: Array.isArray(p.owned_items) ? p.owned_items.map(String) : undefined,
+    equippedCue: typeof p.equipped_cue === 'string' && p.equipped_cue ? p.equipped_cue : undefined,
+    equippedTable: typeof p.equipped_table === 'string' && p.equipped_table ? p.equipped_table : undefined,
+    equippedVenue: typeof p.equipped_venue === 'string' && p.equipped_venue ? p.equipped_venue : undefined,
+    equippedFrame: typeof p.equipped_frame === 'string' && p.equipped_frame ? p.equipped_frame : undefined,
+    equippedEffect: typeof p.equipped_effect === 'string' && p.equipped_effect ? p.equipped_effect : undefined,
+    equippedAvatar: typeof p.equipped_avatar === 'string' && p.equipped_avatar ? p.equipped_avatar : undefined,
+    dailyStreak:
+      typeof p.daily_streak === 'number' && Number.isFinite(p.daily_streak)
+        ? Math.max(0, Math.floor(p.daily_streak))
+        : undefined,
+    lastDailyClaim: typeof p.last_daily_claim === 'string' ? p.last_daily_claim : undefined,
     highestRankPoints:
       typeof p.highest_rank_points === 'number' && Number.isFinite(p.highest_rank_points)
         ? Math.max(0, Math.floor(p.highest_rank_points))
@@ -514,6 +545,9 @@ export interface ClaimTierRewardRpcResult {
   backgroundId?: ProfileBackgroundId;
   coinsAwarded?: number;
   coins?: number;
+  grantedItems?: string[];
+  catchupItems?: string[];
+  ownedItems?: string[];
   ownedBackgrounds?: ProfileBackgroundId[];
   activeBackground?: ProfileBackgroundId;
   claimedTierRewards?: RankTier[];
@@ -544,6 +578,9 @@ export function parseClaimTierRewardPayload(data: unknown): ClaimTierRewardRpcRe
         ? Math.max(0, Math.floor(p.coins_awarded))
         : 0,
     coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
+    grantedItems: Array.isArray(p.granted_items) ? p.granted_items.map(String) : undefined,
+    catchupItems: Array.isArray(p.catchup_items) ? p.catchup_items.map(String) : undefined,
+    ownedItems: Array.isArray(p.owned_items) ? p.owned_items.map(String) : undefined,
     ownedBackgrounds: owned,
     activeBackground: resolveEquippedBackground(p.active_background, owned),
     claimedTierRewards: normalizeClaimedTierRewards(p.claimed_tier_rewards),
@@ -551,6 +588,81 @@ export function parseClaimTierRewardPayload(data: unknown): ClaimTierRewardRpcRe
       typeof p.highest_rank_points === 'number' && Number.isFinite(p.highest_rank_points)
         ? Math.max(0, Math.floor(p.highest_rank_points))
         : undefined,
+  };
+}
+
+export interface ShopMutationRpcResult {
+  ok: boolean;
+  code?: string;
+  itemId?: string;
+  coins?: number;
+  coinsSpent?: number;
+  ownedItems?: string[];
+  equippedCue?: string;
+  equippedTable?: string;
+  equippedVenue?: string;
+  equippedFrame?: string;
+  equippedEffect?: string;
+  equippedAvatar?: string;
+  error?: string;
+}
+
+export function parseShopMutationPayload(data: unknown): ShopMutationRpcResult {
+  if (!data || typeof data !== 'object') {
+    return { ok: false, error: 'Empty response from shop service' };
+  }
+  const p = data as Record<string, unknown>;
+  if (p.ok !== true) {
+    return {
+      ok: false,
+      code: typeof p.code === 'string' ? p.code : undefined,
+      coins: typeof p.coins === 'number' ? p.coins : undefined,
+      error: String(p.error || 'Shop action rejected by server'),
+    };
+  }
+  return {
+    ok: true,
+    itemId: typeof p.item_id === 'string' ? p.item_id : undefined,
+    coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
+    coinsSpent: typeof p.coins_spent === 'number' ? Math.max(0, Math.floor(p.coins_spent)) : 0,
+    ownedItems: Array.isArray(p.owned_items) ? p.owned_items.map(String) : undefined,
+    equippedCue: typeof p.equipped_cue === 'string' ? p.equipped_cue : undefined,
+    equippedTable: typeof p.equipped_table === 'string' ? p.equipped_table : undefined,
+    equippedVenue: typeof p.equipped_venue === 'string' ? p.equipped_venue : undefined,
+    equippedFrame: typeof p.equipped_frame === 'string' ? p.equipped_frame : undefined,
+    equippedEffect: typeof p.equipped_effect === 'string' ? p.equipped_effect : undefined,
+    equippedAvatar: typeof p.equipped_avatar === 'string' ? p.equipped_avatar : undefined,
+  };
+}
+
+export interface DailyRewardRpcResult {
+  ok: boolean;
+  code?: string;
+  rewardCoins?: number;
+  streak?: number;
+  lastDailyClaim?: string;
+  coins?: number;
+  error?: string;
+}
+
+export function parseDailyRewardPayload(data: unknown): DailyRewardRpcResult {
+  if (!data || typeof data !== 'object') {
+    return { ok: false, error: 'Empty daily reward response' };
+  }
+  const p = data as Record<string, unknown>;
+  if (p.ok !== true) {
+    return {
+      ok: false,
+      code: typeof p.code === 'string' ? p.code : undefined,
+      error: String(p.error || 'Daily reward claim rejected'),
+    };
+  }
+  return {
+    ok: true,
+    rewardCoins: typeof p.reward_coins === 'number' ? Math.max(0, Math.floor(p.reward_coins)) : 5000,
+    streak: typeof p.streak === 'number' ? Math.max(1, Math.floor(p.streak)) : 1,
+    lastDailyClaim: typeof p.last_daily_claim === 'string' ? p.last_daily_claim : '',
+    coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
   };
 }
 

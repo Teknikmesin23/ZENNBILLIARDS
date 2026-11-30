@@ -139,12 +139,22 @@ export interface AimPrediction {
   isLegalTarget: boolean;
 }
 
+export type ShopRarity =
+  | 'Standard'
+  | 'Premium'
+  | 'Elite'
+  | 'Legendary'
+  | 'Tier Exclusive'
+  | 'Limited Edition';
+
 export interface ShopItemDef {
   id: string;
   category: 'cue' | 'table' | 'venue' | 'avatar' | 'frame' | 'effect';
   name: string;
   description: string;
   price: number;
+  rarity?: ShopRarity;
+  isLimitedEdition?: boolean;
   primaryColor: string;
   secondaryColor: string;
   accentColor: string;

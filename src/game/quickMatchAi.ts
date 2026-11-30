@@ -153,7 +153,7 @@ export function computeQuickMatchClientSettlement(
   ratingDelta: number;
 } {
   const safeFee = Math.max(0, Math.min(profile.coins, Math.floor(entryFee)));
-  const rew = computeMatchRewards(won, safeFee, shots);
+  const rew = computeMatchRewards(won, safeFee, shots, 'quick_match', true);
   const delta = calculateEloDelta(profile.rating, opponentRating, won);
   const progress = applyXpProgress(profile.level, profile.xp, rew.xpEarned);
 

@@ -26,6 +26,22 @@ const FRAME_STYLES: Record<
     ringBg: 'linear-gradient(135deg, #d97706 0%, #fef08a 45%, #78350f 100%)',
     outerShadow: '0 0 0 1px rgba(120, 53, 15, 0.35)',
   },
+  frame_velvet_club: {
+    ringBg: 'linear-gradient(135deg, #991b1b 0%, #fbbf24 48%, #450a0a 100%)',
+    outerShadow: '0 0 8px rgba(153, 27, 27, 0.45)',
+  },
+  frame_emerald_ring: {
+    ringBg: 'linear-gradient(135deg, #34d399 0%, #059669 52%, #022c22 100%)',
+    outerShadow: '0 0 12px rgba(16, 185, 129, 0.48)',
+    badgeBg: '#34d399',
+    badgeSymbol: '◆',
+  },
+  frame_celestial_jade: {
+    ringBg: 'linear-gradient(135deg, #fde047 0%, #1e3a8a 48%, #09090b 100%)',
+    outerShadow: '0 0 16px rgba(59, 130, 246, 0.55), 0 0 6px rgba(253, 224, 71, 0.45)',
+    badgeBg: '#fde047',
+    badgeSymbol: '✦',
+  },
   frame_silver_crest: {
     ringBg: 'linear-gradient(135deg, #f8fafc 0%, #93c5fd 50%, #475569 100%)',
     outerShadow: '0 0 8px rgba(148, 163, 184, 0.45)',

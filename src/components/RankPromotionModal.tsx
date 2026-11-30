@@ -2,7 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { motion, MotionConfig } from 'motion/react';
 import { ArrowRight, Check, Coins, Crown, Layers, Sparkles, X } from 'lucide-react';
 import type { RankPromotionTransition } from '../game/backgrounds.ts';
-import { getRankTierReward, getTierRewardStatus } from '../game/rank.ts';
+import { SHOP_CATALOG } from '../game/constants.ts';
+import {
+  getGrandmasterCatchupPack,
+  getRankTierReward,
+  getTierRewardItemIds,
+  getTierRewardStatus,
+} from '../game/rank.ts';
 import type { RankTier, UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { t, type Language } from '../services/i18n.ts';
@@ -45,6 +51,16 @@ export const RankPromotionModal: React.FC<RankPromotionModalProps> = ({
   const vis = TIER_VISUALS[transition.nextTier];
   const isOwnedBg = (profile.ownedBackgrounds || ['bg_starter']).includes(bg.id);
   const isAlreadyEquipped = profile.equippedBackground === bg.id;
+  const directItemIds = getTierRewardItemIds(transition.nextTier);
+  const rewardItems = directItemIds
+    .map((id) => SHOP_CATALOG.find((item) => item.id === id))
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  const catchupExtras =
+    transition.nextTier === 'Grandmaster'
+      ? getGrandmasterCatchupPack().itemIds.filter(
+          (id) => !directItemIds.includes(id) && !(profile.ownedItems || []).includes(id),
+        )
+      : [];
 
   useEffect(() => {
     audioEngine.playTierUnlock();
@@ -190,15 +206,48 @@ export const RankPromotionModal: React.FC<RankPromotionModalProps> = ({
               </div>
             </div>
 
-            {/* Tier Reward Summary */}
-            <div className="rounded-xl neu-inset px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-semibold text-[#e6dfd1] flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-amber-300" />
-                <span>{isId ? reward.titleId : reward.titleEn}</span>
-              </span>
-              <span className="font-mono-tabular font-black text-amber-300 inline-flex items-center gap-1">
-                <Coins className="w-3.5 h-3.5" />+{reward.coins.toLocaleString()}
-              </span>
+            {/* Tier Reward Summary + Staggered Unlocked Gear Reveal */}
+            <div className="rounded-xl neu-inset p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[#e6dfd1] flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{isId ? reward.titleId : reward.titleEn}</span>
+                </span>
+                <span className="font-mono-tabular font-black text-amber-300 inline-flex items-center gap-1">
+                  <Coins className="w-3.5 h-3.5" />+{reward.coins.toLocaleString()}
+                </span>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-[#a69a87]">
+                  {t(language, 'allTierItemsUnlocked')}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {rewardItems.map((item, idx) => (
+                    <motion.span
+                      key={item.id}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.22, delay: 0.08 + idx * 0.04 }}
+                      className={`px-2 py-1 rounded-lg border text-[10px] font-bold ${
+                        item.isLimitedEdition
+                          ? 'bg-amber-500/20 border-amber-300/60 text-amber-200'
+                          : 'bg-white/[0.05] border-white/12 text-zinc-100'
+                      }`}
+                    >
+                      {item.name}
+                    </motion.span>
+                  ))}
+                </div>
+              </div>
+
+              {catchupExtras.length > 0 && (
+                <div className="rounded-lg bg-amber-400/10 border border-amber-300/35 px-2.5 py-1.5 text-[10px] text-amber-200 font-semibold">
+                  {isId
+                    ? `+${catchupExtras.length} item & background tier Silver–Master ikut terbuka GRATIS!`
+                    : `+${catchupExtras.length} unowned Silver–Master items & backgrounds included FREE!`}
+                </div>
+              )}
             </div>
 
             {error && (

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BALL_COLORS,
   BALL_RADIUS,
-  getCueStats,
+  getEffectiveCueStats,
   HEADSTRING_X,
   POCKETS,
   SHOP_CATALOG,
@@ -56,6 +56,7 @@ export interface BilliardCanvasProps {
   currentTurnLabel: string;
   phaseLabel: string;
   pocketedObjectBalls?: number[];
+  isRanked?: boolean;
 }
 
 export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
@@ -86,6 +87,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   currentTurnLabel,
   phaseLabel,
   pocketedObjectBalls = [],
+  isRanked = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -118,6 +120,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     equippedCueId,
     equippedTableId,
     equippedEffectId,
+    isRanked,
     settings,
     onAimChange,
     onPlaceCueBall,
@@ -141,6 +144,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     equippedCueId,
     equippedTableId,
     equippedEffectId,
+    isRanked,
     settings,
     onAimChange,
     onPlaceCueBall,
@@ -464,7 +468,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         !hasPocketAnim &&
         strikeFlashRef.current === 0 &&
         dragStateRef.current.mode === 'none';
-      const sig = `${canvas.width}x${canvas.height}|${tableItem.id}|${cueItem.id}|${effectItem.id}|${p.settings.graphicsQuality}|${p.settings.aimGuide || 'pro'}|${p.aimAngle.toFixed(4)}|${p.power.toFixed(3)}|${p.spinX.toFixed(2)}|${p.spinY.toFixed(2)}|${p.canShoot}|${p.showAiAimGuide}|${p.aiTargetBallId}|${p.isBotTurn}|${p.ballInHand}|${p.headstringOnly}|${p.currentGroup}|${p.isBreakShot}|${p.gameVariant}|${p.targetBallNumber}|${ballHash.toFixed(2)}|${dragStateRef.current.mode}`;
+      const sig = `${canvas.width}x${canvas.height}|${tableItem.id}|${cueItem.id}|${effectItem.id}|${p.settings.graphicsQuality}|${p.settings.aimGuide || 'pro'}|${p.aimAngle.toFixed(4)}|${p.power.toFixed(3)}|${p.spinX.toFixed(2)}|${p.spinY.toFixed(2)}|${p.canShoot}|${p.showAiAimGuide}|${p.aiTargetBallId}|${p.isBotTurn}|${p.ballInHand}|${p.headstringOnly}|${p.currentGroup}|${p.isBreakShot}|${p.gameVariant}|${p.targetBallNumber}|${p.isRanked ? 1 : 0}|${ballHash.toFixed(2)}|${dragStateRef.current.mode}`;
 
       if (isIdle && sig === lastRenderSigRef.current) {
         return;
@@ -958,7 +962,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
 
       // 7. Crisp Aiming Sight Lines & Full-Length Luxury Cue Stick
       if (cue && !cue.pocketed && !p.isSimulating && (p.canShoot || p.showAiAimGuide || p.power > 0)) {
-        const cueStats = getCueStats(p.equippedCueId);
+        const cueStats = getEffectiveCueStats(p.equippedCueId, Boolean(p.isRanked));
         const isProGuide = (p.settings.aimGuide || 'pro') === 'pro';
         const targetGuideLen = isProGuide
           ? 105 + (cueStats.aim / 100) * 165

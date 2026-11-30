@@ -1,7 +1,7 @@
 import {
   BALL_RADIUS,
   CORNER_POCKET_GAP,
-  getCueStats,
+  getEffectiveCueStats,
   HEADSTRING_X,
   PHYSICS_PARAMS,
   POCKETS,
@@ -95,6 +95,7 @@ export function applyCueShot(
   shot: ShotInput,
   headstringOnly: boolean,
   cueStats?: CueStats,
+  isRanked: boolean = false,
 ): boolean {
   const cue = balls.find((b) => b.id === 0);
   if (!cue) return false;
@@ -107,7 +108,9 @@ export function applyCueShot(
   cue.pocketAnimProgress = 0;
   cue.pocketedInPocketId = null;
 
-  const stats = cueStats ?? (shot.cueId ? getCueStats(shot.cueId) : undefined);
+  const stats = isRanked
+    ? getEffectiveCueStats(shot.cueId, true)
+    : cueStats ?? (shot.cueId ? getEffectiveCueStats(shot.cueId, false) : undefined);
   // Force spec amplifies break/shot velocity (0.94..1.16x)
   const forceScale = stats ? 0.94 + (stats.force / 100) * 0.22 : 1;
   // Spin spec amplifies English & follow/draw response (0.90..1.25x)

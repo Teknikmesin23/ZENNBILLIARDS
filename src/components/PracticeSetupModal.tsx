@@ -45,17 +45,17 @@ export const PracticeSetupModal: React.FC<PracticeSetupModalProps> = ({
   const ownedTables = SHOP_CATALOG.filter(
     (item) =>
       item.category === 'table' &&
-      (item.price === 0 || profile.ownedItems.includes(item.id)),
+      ((item.price === 0 && !item.unlockTier) || profile.ownedItems.includes(item.id)),
   );
   const ownedCues = SHOP_CATALOG.filter(
     (item) =>
       item.category === 'cue' &&
-      (item.price === 0 || profile.ownedItems.includes(item.id)),
+      ((item.price === 0 && !item.unlockTier) || profile.ownedItems.includes(item.id)),
   );
   const ownedVenues = SHOP_CATALOG.filter(
     (item) =>
       item.category === 'venue' &&
-      (item.price === 0 || profile.ownedItems.includes(item.id)),
+      ((item.price === 0 && !item.unlockTier) || profile.ownedItems.includes(item.id)),
   );
   const activeCue = SHOP_CATALOG.find((i) => i.id === profile.equippedCue) || ownedCues[0];
   const cueStats = getCueStats(activeCue?.id);

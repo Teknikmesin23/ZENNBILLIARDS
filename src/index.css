@@ -352,6 +352,21 @@
     linear-gradient(180deg, #091321 0%, #0e1d2e 48%, #060b12 100%);
 }
 
+.venue-master-syndicate {
+  background:
+    radial-gradient(920px 440px at 50% 38%, rgba(248, 113, 113, 0.16) 0%, transparent 64%),
+    radial-gradient(660px 360px at 84% 18%, rgba(251, 191, 36, 0.13) 0%, transparent 64%),
+    linear-gradient(180deg, #1b070b 0%, #2b0c12 52%, #0a0406 100%);
+}
+
+.venue-grandmaster-citadel {
+  background:
+    radial-gradient(960px 460px at 50% 36%, rgba(253, 224, 71, 0.2) 0%, transparent 64%),
+    radial-gradient(700px 380px at 16% 18%, rgba(220, 38, 38, 0.15) 0%, transparent 64%),
+    radial-gradient(700px 380px at 84% 82%, rgba(245, 158, 11, 0.15) 0%, transparent 64%),
+    linear-gradient(180deg, #190e06 0%, #261015 50%, #090608 100%);
+}
+
 .glass-card {
   background: linear-gradient(150deg, #1b1d25 0%, #101217 100%);
   color: #f4f1ea;

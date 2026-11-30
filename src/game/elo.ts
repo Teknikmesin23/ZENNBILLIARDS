@@ -27,21 +27,76 @@ export function applyXpProgress(
   return { level, xp };
 }
 
+export interface CalibratedCoinRewardInput {
+  won: boolean;
+  entryFee: number;
+  shots: number;
+  gameMode: 'practice' | 'quick_match' | 'private_room' | 'online_ranked';
+  isBotOpponent?: boolean;
+}
+
+/**
+ * Calibrated match coin payouts designed for the 5,000–500,000 Shop economy.
+ * Keeps progression rewarding across Practice, Quick Match, Private Room & Ranked
+ * without altering existing player wallets.
+ */
+export function computeCalibratedMatchCoins({
+  won,
+  entryFee,
+  shots,
+  gameMode,
+  isBotOpponent = false,
+}: CalibratedCoinRewardInput): number {
+  const cleanEntry = Math.max(0, Math.floor(entryFee || 0));
+  const skillBonus = Math.min(180, Math.max(0, Math.floor(shots || 0)) * 12);
+
+  if (cleanEntry > 0) {
+    return won ? cleanEntry * 2 : 0;
+  }
+
+  if (gameMode === 'online_ranked') {
+    if (won) {
+      return (isBotOpponent ? 750 : 1200) + skillBonus;
+    }
+    return isBotOpponent ? 180 : 300;
+  }
+
+  if (gameMode === 'quick_match') {
+    return won ? (isBotOpponent ? 550 : 850) + Math.round(skillBonus * 0.6) : 140;
+  }
+
+  if (gameMode === 'private_room') {
+    return won ? 650 : 150;
+  }
+
+  // Practice / vs AI
+  return won ? 450 + Math.round(skillBonus * 0.5) : 120;
+}
+
 export function computeMatchRewards(
   won: boolean,
   entryFee: number,
   shots: number,
+  gameMode: CalibratedCoinRewardInput['gameMode'] = 'practice',
+  isBotOpponent: boolean = false,
 ): { coinsEarned: number; xpEarned: number } {
+  const coinsEarned = computeCalibratedMatchCoins({
+    won,
+    entryFee,
+    shots,
+    gameMode,
+    isBotOpponent,
+  });
   if (won) {
-    const potBonus = entryFee > 0 ? entryFee * 2 : 150;
-    const skillBonus = Math.min(75, shots * 5);
+    const skillXpBonus = Math.min(75, shots * 5);
     return {
-      coinsEarned: potBonus,
-      xpEarned: 80 + skillBonus,
+      coinsEarned,
+      xpEarned: 80 + skillXpBonus,
     };
   }
   return {
-    coinsEarned: entryFee > 0 ? 0 : 25,
+    coinsEarned,
     xpEarned: 30 + Math.min(30, shots * 3),
   };
 }
+

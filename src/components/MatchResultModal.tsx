@@ -2,6 +2,7 @@ import React from 'react';
 import { Check, Clock, Coins, Home, Loader2, RotateCcw, ShieldAlert, Trophy, UserPlus, X } from 'lucide-react';
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button.tsx';
 import { resolveMatchOutcomeByIdentity, stripVictoryToneForLoser } from '../game/matchResult.ts';
+import { getNextRankStep, getRankFromPoints } from '../game/rank.ts';
 import type { PlayerSlot } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { t, type Language } from '../services/i18n.ts';
@@ -15,7 +16,9 @@ export interface MatchResultSummary {
   rankedSettlementPaused?: boolean;
   rankedSettlementNote?: string;
   rankDelta?: number;
+  rpBefore?: number;
   newRankPoints?: number;
+  rpReason?: string;
   matchFormat?: '1v1' | '2v2';
   winnerId?: string | null;
   viewerUid?: string;
@@ -256,23 +259,61 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
           ) : (
             result.isRanked &&
             !isPending &&
-            typeof result.newRankPoints === 'number' && (
-              <div className="p-3 rounded-2xl neu-inset border border-amber-400/35 flex items-center justify-between gap-3">
-                <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
-                <div className="text-right font-mono-tabular">
-                  <div className="text-[10px] uppercase tracking-wider text-[#a69a87] font-bold">
-                    {t(language, 'rankDeltaLabel')}
+            typeof result.newRankPoints === 'number' && (() => {
+              const afterRank = getRankFromPoints(result.newRankPoints);
+              const nextStep = getNextRankStep(result.newRankPoints);
+              const rpBeforeVal = typeof result.rpBefore === 'number' ? result.rpBefore : Math.max(0, result.newRankPoints - rankDelta);
+              return (
+                <div
+                  data-testid="ranked-rp-breakdown"
+                  className="p-3.5 rounded-2xl neu-inset border border-amber-400/35 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <RankBadge rankPoints={result.newRankPoints} size="md" showPoints language={language} />
+                    <div className="text-right font-mono-tabular">
+                      <div className="text-[10px] uppercase tracking-wider text-[#a69a87] font-bold">
+                        {t(language, 'rankDeltaLabel')}
+                      </div>
+                      <div
+                        className={`text-base font-black ${
+                          rankDelta >= 0 ? 'text-amber-300' : 'text-red-400'
+                        }`}
+                      >
+                        {rankDelta >= 0 ? `+${rankDelta}` : `${rankDelta}`} RP
+                      </div>
+                      <div className="text-[10px] text-zinc-400">
+                        {rpBeforeVal.toLocaleString()} → {result.newRankPoints.toLocaleString()} RP
+                      </div>
+                    </div>
                   </div>
-                  <div
-                    className={`text-sm font-black ${
-                      rankDelta >= 0 ? 'text-amber-300' : 'text-red-400'
-                    }`}
-                  >
-                    {rankDelta >= 0 ? `+${rankDelta}` : `${rankDelta}`} RP
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] font-semibold">
+                      <span className="text-zinc-300">
+                        {nextStep ? nextStep.label : t(language, 'maxDivisionReached')}
+                      </span>
+                      <span className="font-mono-tabular text-amber-300">
+                        {afterRank.isMaxRank
+                          ? '100%'
+                          : `${afterRank.pointsToNext} ${t(language, 'pointsToNextRank')}`}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-black/55 border border-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-amber-500 to-yellow-300 transition-all duration-500"
+                        style={{ width: `${afterRank.progressPct}%` }}
+                      />
+                    </div>
                   </div>
+
+                  {result.rpReason && (
+                    <div className="text-[11px] text-zinc-300/90 leading-snug border-t border-white/8 pt-1.5">
+                      {result.rpReason}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )
+              );
+            })()
           )}
 
           {/* Players / Teams Comparison */}

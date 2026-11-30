@@ -63,6 +63,6 @@ test('computeQuickMatchClientSettlement deducts stake on loss and grants free-mo
   assert.equal(stakedLoss.nextProfile.losses, 1);
 
   const freeLoss = computeQuickMatchClientSettlement(base, 2100, false, 0, 4);
-  assert.equal(freeLoss.coinsEarned, 25);
-  assert.equal(freeLoss.nextProfile.coins, 15025);
+  assert.equal(freeLoss.coinsEarned, 140);
+  assert.equal(freeLoss.nextProfile.coins, 15140);
 });

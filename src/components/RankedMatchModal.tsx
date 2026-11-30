@@ -44,6 +44,7 @@ export interface ServerStartedMatchPayload {
   playerA2?: OnlineParticipantMeta;
   playerB2?: OnlineParticipantMeta;
   realtimeSync?: boolean;
+  serverVerified?: boolean;
 }
 
 interface RankedMatchModalProps {
@@ -346,10 +347,10 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
                       ? `Pencarian dimulai di tier ${currentRank.tier} lalu diperluas ke tier terdekat. Jika tidak ada pemain online, Bot berlabel jelas akan disiapkan sesuai tier Anda.`
                       : `Matchmaking searches ${currentRank.tier} tier first before expanding to adjacent divisions. If no online player is available, a clearly labeled tier Bot is offered.`}
                   </p>
-                  <p className="text-[11px] text-amber-300/90 font-medium">
+                  <p className="text-[11px] text-emerald-300/95 font-medium">
                     {isId
-                      ? 'Perubahan poin RP Ranked otomatis dijeda hingga verifikasi fisika tembakan di sisi server aktif.'
-                      : 'Ranked RP point updates remain paused until server-side shot physics verification is enabled.'}
+                      ? 'Terhubung ke wasit server ranked-referee v2: fisika, giliran, statistik stik setara (78), dan perubahan RP dihitung serta diverifikasi di sisi server.'
+                      : 'Powered by live ranked-referee v2: server-authoritative shot physics, equalized Pro cue physics (78), and verified RP settlement.'}
                   </p>
                 </div>
               </div>

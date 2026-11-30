@@ -94,7 +94,7 @@ test('claiming a rank tier reward unlocks its exclusive background once without 
   if (res.ok) {
     assert.ok(res.profile.ownedBackgrounds?.includes('bg_starter'));
     assert.ok(res.profile.ownedBackgrounds?.includes('bg_gold'));
-    assert.equal(res.profile.coins, 16500);
+    assert.equal(res.profile.coins, 21000);
     const secondTry = applyClaimTierReward(res.profile, 'Gold');
     assert.equal(secondTry.ok, false);
   }

@@ -1,7 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Check, Coins, Lock, Sparkles, X } from 'lucide-react';
-import { getCueStats, SHOP_CATALOG } from '../game/constants.ts';
-import type { ShopItemDef, UserProfile } from '../game/types.ts';
+import {
+  getCueStats,
+  isShopItemLockedByTier,
+  RANKED_EQUALIZED_CUE_STATS,
+  SHOP_CATALOG,
+} from '../game/constants.ts';
+import type { ShopItemDef, ShopRarity, UserProfile } from '../game/types.ts';
 import { applyLocalShopPurchase } from '../services/apiFallback.ts';
 import { audioEngine } from '../services/audio.ts';
 import { t, type Language } from '../services/i18n.ts';
@@ -273,6 +278,46 @@ const VenuePreviewMini: React.FC<{ item: ShopItemDef; compact?: boolean }> = ({ 
   </div>
 );
 
+function getRarityBadgeInfo(
+  rarity: ShopRarity | undefined,
+  lang: Language,
+): { label: string; className: string } {
+  const effective = rarity || 'Standard';
+  switch (effective) {
+    case 'Limited Edition':
+      return {
+        label: t(lang, 'rarityLimitedEdition'),
+        className: 'bg-gradient-to-r from-amber-500/30 via-rose-500/25 to-amber-500/30 border-amber-300/70 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.28)]',
+      };
+    case 'Tier Exclusive':
+      return {
+        label: t(lang, 'rarityTierExclusive'),
+        className: 'bg-sky-500/20 border-sky-400/50 text-sky-200',
+      };
+    case 'Legendary':
+      return {
+        label: t(lang, 'rarityLegendary'),
+        className: 'bg-amber-500/20 border-amber-400/55 text-amber-200',
+      };
+    case 'Elite':
+      return {
+        label: t(lang, 'rarityElite'),
+        className: 'bg-violet-500/20 border-violet-400/50 text-violet-200',
+      };
+    case 'Premium':
+      return {
+        label: t(lang, 'rarityPremium'),
+        className: 'bg-emerald-500/18 border-emerald-400/45 text-emerald-200',
+      };
+    case 'Standard':
+    default:
+      return {
+        label: t(lang, 'rarityStandard'),
+        className: 'bg-white/[0.06] border-white/15 text-zinc-300',
+      };
+  }
+}
+
 export const ShopModal: React.FC<ShopModalProps> = ({
   profile,
   language = 'en',
@@ -384,7 +429,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   const previewCueStats = previewItem?.category === 'cue' ? getCueStats(previewItem.id) : null;
   const previewOwned = previewItem ? isOwned(previewItem) : false;
   const previewEquipped = previewItem ? isEquipped(previewItem) : false;
-  const previewCanAfford = previewItem ? profile.coins >= previewItem.price : false;
+  const previewLockedByRank = previewItem
+    ? !previewOwned && isShopItemLockedByTier(previewItem, profile.ownedItems, previewItem.id)
+    : false;
+  const previewCanAfford = previewItem ? !previewLockedByRank && profile.coins >= previewItem.price : false;
+  const previewRarityBadge = previewItem ? getRarityBadgeInfo(previewItem.rarity, language) : null;
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
@@ -480,10 +529,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
               <div className="md:col-span-6 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="font-display font-black text-base text-zinc-50 truncate">
-                      {previewItem.name}
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="font-display font-black text-base text-zinc-50 truncate">
+                        {previewItem.name}
+                      </div>
+                      {previewRarityBadge && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md border text-[9px] font-black uppercase tracking-wider shrink-0 ${previewRarityBadge.className}`}
+                        >
+                          {previewRarityBadge.label}
+                        </span>
+                      )}
                     </div>
-                    <p className="text-xs text-zinc-400 leading-snug">{previewItem.description}</p>
+                    <p className="text-xs text-zinc-400 leading-snug mt-0.5">{previewItem.description}</p>
                   </div>
                   <span
                     data-testid="shop-preview-ownership"
@@ -513,38 +571,52 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 </div>
 
                 {previewCueStats ? (
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1">
-                    {(
-                      [
-                        { key: 'force', label: 'Force', val: previewCueStats.force, cur: equippedCueStats.force },
-                        { key: 'aim', label: 'Aim Sight', val: previewCueStats.aim, cur: equippedCueStats.aim },
-                        { key: 'spin', label: 'Spin Curve', val: previewCueStats.spin, cur: equippedCueStats.spin },
-                        { key: 'control', label: 'Control', val: previewCueStats.control, cur: equippedCueStats.control },
-                      ] as const
-                    ).map((stat) => {
-                      const delta = stat.val - stat.cur;
-                      return (
-                        <div key={stat.key} className="space-y-1">
-                          <div className="flex items-center justify-between text-[11px] font-mono-tabular">
-                            <span className="text-zinc-400">{stat.label}</span>
-                            <span>
-                              <span className="font-bold text-zinc-100">{stat.val}</span>
-                              {delta !== 0 && (
-                                <span className={`ml-1 text-[10px] ${delta > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
-                                  ({delta > 0 ? `+${delta}` : delta})
-                                </span>
-                              )}
-                            </span>
+                  <div className="space-y-2 pt-1">
+                    <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+                      {(
+                        [
+                          { key: 'force', label: 'Force', val: previewCueStats.force, cur: equippedCueStats.force },
+                          { key: 'aim', label: 'Aim Sight', val: previewCueStats.aim, cur: equippedCueStats.aim },
+                          { key: 'spin', label: 'Spin Curve', val: previewCueStats.spin, cur: equippedCueStats.spin },
+                          { key: 'control', label: 'Control', val: previewCueStats.control, cur: equippedCueStats.control },
+                        ] as const
+                      ).map((stat) => {
+                        const delta = stat.val - stat.cur;
+                        return (
+                          <div key={stat.key} className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] font-mono-tabular">
+                              <span className="text-zinc-400">{stat.label}</span>
+                              <span>
+                                <span className="font-bold text-zinc-100">{stat.val}</span>
+                                {delta !== 0 && (
+                                  <span className={`ml-1 text-[10px] ${delta > 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                                    ({delta > 0 ? `+${delta}` : delta})
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <div className="h-2 rounded-full bg-[#0a0b0f] border border-white/8 overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-amber-400 transition-all duration-300"
+                                style={{ width: `${stat.val}%` }}
+                              />
+                            </div>
                           </div>
-                          <div className="h-2 rounded-full bg-[#0a0b0f] border border-white/8 overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-gradient-to-r from-zinc-400 to-amber-400 transition-all duration-300"
-                              style={{ width: `${stat.val}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
+                    </div>
+                    <div
+                      data-testid="shop-ranked-equalization-note"
+                      className="rounded-xl bg-sky-500/8 border border-sky-400/25 px-2.5 py-1.5 text-[10px] text-sky-200/90 leading-snug"
+                    >
+                      <span className="font-bold">{t(language, 'rankedCueEqualizationTitle')}</span>:{' '}
+                      <span>
+                        {t(language, 'rankedCueEqualizationBody').replace(
+                          '78/78/78/78',
+                          `${RANKED_EQUALIZED_CUE_STATS.force}/${RANKED_EQUALIZED_CUE_STATS.aim}/${RANKED_EQUALIZED_CUE_STATS.spin}/${RANKED_EQUALIZED_CUE_STATS.control}`,
+                        )}
+                      </span>
+                    </div>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between pt-1 text-xs text-zinc-300 font-semibold">
@@ -565,34 +637,43 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                         ? isId
                           ? 'Terbuka'
                           : 'Unlocked'
-                        : `${previewItem.price.toLocaleString()} Coins`}
+                        : previewLockedByRank
+                          ? `${t(language, 'unlockAtTier')} ${previewItem.unlockTier}`
+                          : `${previewItem.price.toLocaleString()} Coins`}
                     </span>
                   </div>
                 )}
 
                 <div className="pt-1 flex items-center justify-between gap-3">
                   <span className="text-[11px] font-mono-tabular text-zinc-400">
-                    {previewItem.price === 0
-                      ? isId
-                        ? 'Gratis untuk semua pemain'
-                        : 'Included starter gear'
-                      : previewOwned
+                    {previewLockedByRank
+                      ? `${t(language, 'unlockAtTier')} ${previewItem.unlockTier}`
+                      : previewItem.price === 0 && !previewItem.unlockTier
                         ? isId
-                          ? 'Tersimpan di akun Anda'
-                          : 'Saved to your account'
-                        : previewCanAfford
+                          ? 'Gratis untuk semua pemain'
+                          : 'Included starter gear'
+                        : previewOwned
                           ? isId
-                            ? `Harga: ${previewItem.price.toLocaleString()} Koin`
-                            : `Unlock for ${previewItem.price.toLocaleString()} Coins`
-                          : isId
-                            ? `Kurang ${(previewItem.price - profile.coins).toLocaleString()} Koin`
-                            : `Need ${(previewItem.price - profile.coins).toLocaleString()} more Coins`}
+                            ? 'Tersimpan di akun Anda'
+                            : 'Saved to your account'
+                          : previewCanAfford
+                            ? isId
+                              ? `Harga: ${previewItem.price.toLocaleString()} Koin`
+                              : `Unlock for ${previewItem.price.toLocaleString()} Coins`
+                            : isId
+                              ? `Kurang ${(previewItem.price - profile.coins).toLocaleString()} Koin`
+                              : `Need ${(previewItem.price - profile.coins).toLocaleString()} more Coins`}
                   </span>
 
                   <button
                     type="button"
                     data-testid="shop-showcase-action"
-                    disabled={previewEquipped || busyId === previewItem.id || (!previewOwned && !previewCanAfford)}
+                    disabled={
+                      previewEquipped ||
+                      busyId === previewItem.id ||
+                      previewLockedByRank ||
+                      (!previewOwned && !previewCanAfford)
+                    }
                     onClick={() => void handleBuyOrEquip(previewItem)}
                     className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                       previewEquipped
@@ -611,6 +692,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       </>
                     ) : previewOwned ? (
                       <span>{isId ? 'Pakai Sekarang' : 'Equip Now'}</span>
+                    ) : previewLockedByRank ? (
+                      <>
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{`${t(language, 'unlockAtTier')} ${previewItem.unlockTier}`}</span>
+                      </>
                     ) : (
                       <>
                         <Lock className="w-3.5 h-3.5" />
@@ -640,9 +726,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 const owned = isOwned(item);
                 const equipped = isEquipped(item);
                 const selected = previewItem?.id === item.id;
-                const lockedByRank = !owned && Boolean(item.unlockTier);
+                const lockedByRank = !owned && isShopItemLockedByTier(item, profile.ownedItems, item.id);
                 const canAfford = !lockedByRank && profile.coins >= item.price;
                 const stats = item.cueStats;
+                const rarityBadge = getRarityBadgeInfo(item.rarity, language);
 
                 return (
                   <div
@@ -650,10 +737,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     data-testid={`shop-card-${item.id}`}
                     onClick={() => setSelectedId(item.id)}
                     data-selected={equipped || selected ? 'true' : 'false'}
-                    className="zenn-option-card p-3.5 cursor-pointer flex flex-col justify-between gap-2.5"
+                    className={`zenn-option-card p-3.5 cursor-pointer flex flex-col justify-between gap-2.5 ${
+                      item.isLimitedEdition
+                        ? 'border-amber-300/60 shadow-[0_0_22px_rgba(251,191,36,0.16)]'
+                        : ''
+                    }`}
                   >
                     <div className="space-y-2">
-                      <div className="h-14 rounded-xl bg-[#090a0d] border border-white/10 flex items-center justify-center overflow-hidden p-1.5">
+                      <div className="h-14 rounded-xl bg-[#090a0d] border border-white/10 flex items-center justify-center overflow-hidden p-1.5 relative">
+                        <span
+                          className={`absolute top-1 left-1 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-wider border ${rarityBadge.className}`}
+                        >
+                          {rarityBadge.label}
+                        </span>
                         {isTierAvatarId(item.id) ? (
                           <TierAvatarArtwork
                             avatarId={item.id}

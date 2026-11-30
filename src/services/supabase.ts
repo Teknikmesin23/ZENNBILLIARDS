@@ -1,8 +1,9 @@
 import { createClient, type Session, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { isValidProfileBackgroundId, normalizeOwnedBackgrounds, resolveEquippedBackground } from '../game/backgrounds.ts';
-import { DAILY_REWARD_SCHEDULE, DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
+import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { DEFAULT_KEY_BINDINGS, normalizeKeyBindings } from '../game/controls.ts';
+import { computeCalibratedMatchCoins } from '../game/elo.ts';
 import {
   getBrowserTimezoneRegion,
   isRealRegisteredPlayer,
@@ -11,11 +12,23 @@ import {
 import { generateRandomPlayerId, stripPlayerId } from '../game/playerId.ts';
 import {
   applyCompletedMatchToStats,
+  getGrandmasterCatchupPack,
   getRankTierReward,
+  getTierRewardItemIds,
   normalizeClaimedTierRewards,
   type RankTierReward,
 } from '../game/rank.ts';
-import type { GameVariant, PlayerLocation, RankTier, UserProfile, UserSettings } from '../game/types.ts';
+import {
+  buildRefereeActionPayload,
+  createRefereeActionId,
+  isSequenceConflictCode,
+  isTransientRefereeError,
+  parseRankedRefereeResponse,
+  type RankedRefereeAction,
+  type RankedRefereeNormalizedState,
+  type RankedRefereeRequestParams,
+} from '../game/rankedReferee.ts';
+import type { GameVariant, PlayerLocation, ProfileBackgroundId, RankTier, UserProfile, UserSettings } from '../game/types.ts';
 import type { Language } from './i18n.ts';
 import {
   extractSupabaseErrorInfo,
@@ -23,9 +36,11 @@ import {
   mapProfileRowToUserProfile,
   mapSettingsRowToUserSettings,
   parseClaimTierRewardPayload,
+  parseDailyRewardPayload,
   parseEnsureStarterStatePayload,
   parseEquipBackgroundPayload,
   parseOnlineMatchSettlementPayload,
+  parseShopMutationPayload,
   resolveSupabaseAuthProvider,
   saveLocalSupabaseExtras,
   type OnlineMatchSettlementResult,
@@ -259,7 +274,7 @@ async function fetchWalletCoins(uid: string): Promise<number | undefined> {
 const PROFILE_SELECT_BASE =
   'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at';
 const PROFILE_SELECT_EXTENDED =
-  'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, active_background, owned_backgrounds, highest_rank_points, claimed_tier_rewards, created_at';
+  'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, active_background, owned_backgrounds, highest_rank_points, claimed_tier_rewards, owned_items, equipped_cue, equipped_table, equipped_venue, equipped_frame, equipped_effect, equipped_avatar, daily_streak, last_daily_claim, created_at';
 
 function isMissingColumnOrRpcError(err: unknown): boolean {
   const { code, message } = extractSupabaseErrorInfo(err);
@@ -358,6 +373,15 @@ export async function syncSupabaseUserProfile(
             if (typeof parsed.coins === 'number') walletCoins = parsed.coins;
             rowObj.active_background = parsed.activeBackground;
             rowObj.owned_backgrounds = parsed.ownedBackgrounds;
+            if (parsed.ownedItems) rowObj.owned_items = parsed.ownedItems;
+            if (parsed.equippedCue) rowObj.equipped_cue = parsed.equippedCue;
+            if (parsed.equippedTable) rowObj.equipped_table = parsed.equippedTable;
+            if (parsed.equippedVenue) rowObj.equipped_venue = parsed.equippedVenue;
+            if (parsed.equippedFrame) rowObj.equipped_frame = parsed.equippedFrame;
+            if (parsed.equippedEffect) rowObj.equipped_effect = parsed.equippedEffect;
+            if (parsed.equippedAvatar) rowObj.equipped_avatar = parsed.equippedAvatar;
+            if (typeof parsed.dailyStreak === 'number') rowObj.daily_streak = parsed.dailyStreak;
+            if (parsed.lastDailyClaim !== undefined) rowObj.last_daily_claim = parsed.lastDailyClaim;
             if (typeof parsed.highestRankPoints === 'number') {
               rowObj.highest_rank_points = parsed.highestRankPoints;
             }
@@ -640,32 +664,57 @@ export async function claimDailyRewardViaSupabase(currentProfile?: UserProfile):
   | { ok: false; error: string }
 > {
   const base = await resolveCurrentProfileSnapshot(currentProfile);
-  if (!base) return { ok: false, error: 'Not signed in' };
-
-  const today = new Date().toISOString().slice(0, 10);
-  if (base.lastDailyClaim === today) {
-    return { ok: false, error: 'Already claimed today' };
+  if (!base || !supabase || !isSupabaseSessionActive()) {
+    return { ok: false, error: 'Not signed in' };
   }
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const nextStreak = base.lastDailyClaim === yesterday ? base.dailyStreak + 1 : 1;
-  const rewardCoins = DAILY_REWARD_SCHEDULE[(nextStreak - 1) % DAILY_REWARD_SCHEDULE.length];
-  const prevExtras = loadLocalSupabaseExtras(base.uid);
-  const nextCoinDelta = (prevExtras.coinDelta || 0) + rewardCoins;
 
-  saveLocalSupabaseExtras(base.uid, {
-    coinDelta: nextCoinDelta,
-    dailyStreak: nextStreak,
-    lastDailyClaim: today,
-  });
+  try {
+    const { data, error } = await supabase.rpc('claim_daily_reward');
+    if (error) {
+      const info = extractSupabaseErrorInfo(error);
+      if (isMissingColumnOrRpcError(error)) {
+        return {
+          ok: false,
+          error: 'Daily reward claim requires applying Supabase migration 20261130000000_zenn_economy_ranked_and_rewards.sql first.',
+        };
+      }
+      return { ok: false, error: info.message || 'Failed to claim daily reward' };
+    }
 
-  const updated: UserProfile = {
-    ...base,
-    coins: Math.max(0, base.coins + rewardCoins),
-    dailyStreak: nextStreak,
-    lastDailyClaim: today,
-    updatedAt: new Date().toISOString(),
-  };
-  return { ok: true, rewardCoins, streak: nextStreak, profile: updated };
+    const parsed = parseDailyRewardPayload(data);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error || 'Daily reward rejected by server' };
+    }
+
+    const rewardCoins = parsed.rewardCoins ?? 5000;
+    const nextStreak = parsed.streak ?? Math.max(1, base.dailyStreak + 1);
+    const today = parsed.lastDailyClaim || new Date().toISOString().slice(0, 10);
+    const nextCoins = typeof parsed.coins === 'number' ? parsed.coins : base.coins + rewardCoins;
+
+    saveLocalSupabaseExtras(base.uid, {
+      coinDelta: 0,
+      dailyStreak: nextStreak,
+      lastDailyClaim: today,
+    });
+
+    return {
+      ok: true,
+      rewardCoins,
+      streak: nextStreak,
+      profile: {
+        ...base,
+        coins: nextCoins,
+        dailyStreak: nextStreak,
+        lastDailyClaim: today,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractSupabaseErrorInfo(err).message || 'Network error while claiming daily reward',
+    };
+  }
 }
 
 export async function purchaseShopItemViaSupabase(
@@ -673,55 +722,76 @@ export async function purchaseShopItemViaSupabase(
   currentProfile?: UserProfile,
 ): Promise<{ ok: true; profile: UserProfile } | { ok: false; error: string }> {
   const base = await resolveCurrentProfileSnapshot(currentProfile);
-  if (!base) return { ok: false, error: 'Not signed in' };
+  if (!base || !supabase || !isSupabaseSessionActive()) {
+    return { ok: false, error: 'Not signed in' };
+  }
 
   const item = SHOP_CATALOG.find((i) => i.id === itemId);
   if (!item) return { ok: false, error: 'Item not found' };
 
-  const owned = new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(base.ownedItems || [])]);
-  if (!owned.has(item.id) && item.unlockTier) {
-    return { ok: false, error: 'Unlock via Ranked Tier Rewards' };
+  const ownedBefore = new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(base.ownedItems || [])]);
+  if (!ownedBefore.has(item.id) && item.unlockTier) {
+    return { ok: false, error: `Unlock via ${item.unlockTier} Tier Rewards` };
   }
-  let coinCost = 0;
-  if (!owned.has(item.id) && item.price > 0) {
-    if (base.coins < item.price) {
-      return { ok: false, error: 'Not enough coins' };
+
+  try {
+    const rpcName = ownedBefore.has(item.id) ? 'equip_shop_item' : 'purchase_shop_item';
+    const { data, error } = await supabase.rpc(rpcName, {
+      p_item_id: itemId,
+    });
+    if (error) {
+      const info = extractSupabaseErrorInfo(error);
+      if (isMissingColumnOrRpcError(error)) {
+        return {
+          ok: false,
+          error: 'Shop purchases require applying Supabase migration 20261130000000_zenn_economy_ranked_and_rewards.sql first.',
+        };
+      }
+      return { ok: false, error: info.message || 'Shop purchase failed on server' };
     }
-    coinCost = item.price;
-    owned.add(item.id);
-  } else {
-    owned.add(item.id);
-  }
 
-  const prevExtras = loadLocalSupabaseExtras(base.uid);
-  const nextOwned = Array.from(owned);
-  const patch = {
-    ownedItems: nextOwned,
-    coinDelta: (prevExtras.coinDelta || 0) - coinCost,
-    equippedCue: item.category === 'cue' ? item.id : base.equippedCue,
-    equippedTable: item.category === 'table' ? item.id : base.equippedTable,
-    equippedVenue: item.category === 'venue' ? item.id : (base.equippedVenue || 'venue_billiard_cafe'),
-    equippedEffect: item.category === 'effect' ? item.id : base.equippedEffect,
-    avatar: item.category === 'avatar' ? item.id : base.avatar,
-    frame: item.category === 'frame' ? item.id : base.frame,
-  };
-  saveLocalSupabaseExtras(base.uid, patch);
+    const parsed = parseShopMutationPayload(data);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error || 'Shop action rejected by server' };
+    }
 
-  return {
-    ok: true,
-    profile: {
-      ...base,
-      coins: Math.max(0, base.coins - coinCost),
+    const nextOwned = Array.from(
+      new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(parsed.ownedItems || [...ownedBefore, item.id])]),
+    );
+    const nextCoins = typeof parsed.coins === 'number' ? parsed.coins : base.coins;
+    const patch = {
       ownedItems: nextOwned,
-      equippedCue: patch.equippedCue,
-      equippedTable: patch.equippedTable,
-      equippedVenue: patch.equippedVenue,
-      equippedEffect: patch.equippedEffect,
-      avatar: patch.avatar,
-      frame: patch.frame,
-      updatedAt: new Date().toISOString(),
-    },
-  };
+      coinDelta: 0,
+      equippedCue: parsed.equippedCue || (item.category === 'cue' ? item.id : base.equippedCue),
+      equippedTable: parsed.equippedTable || (item.category === 'table' ? item.id : base.equippedTable),
+      equippedVenue: parsed.equippedVenue || (item.category === 'venue' ? item.id : base.equippedVenue || 'venue_billiard_cafe'),
+      equippedEffect: parsed.equippedEffect || (item.category === 'effect' ? item.id : base.equippedEffect),
+      avatar: parsed.equippedAvatar || (item.category === 'avatar' ? item.id : base.avatar),
+      frame: parsed.equippedFrame || (item.category === 'frame' ? item.id : base.frame),
+    };
+    saveLocalSupabaseExtras(base.uid, patch);
+
+    return {
+      ok: true,
+      profile: {
+        ...base,
+        coins: nextCoins,
+        ownedItems: nextOwned,
+        equippedCue: patch.equippedCue,
+        equippedTable: patch.equippedTable,
+        equippedVenue: patch.equippedVenue,
+        equippedEffect: patch.equippedEffect,
+        avatar: patch.avatar,
+        frame: patch.frame,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractSupabaseErrorInfo(err).message || 'Network error during shop purchase',
+    };
+  }
 }
 
 export async function equipShopItemViaSupabase(
@@ -729,7 +799,9 @@ export async function equipShopItemViaSupabase(
   currentProfile?: UserProfile,
 ): Promise<{ ok: true; profile: UserProfile } | { ok: false; error: string }> {
   const base = await resolveCurrentProfileSnapshot(currentProfile);
-  if (!base) return { ok: false, error: 'Not signed in' };
+  if (!base || !supabase || !isSupabaseSessionActive()) {
+    return { ok: false, error: 'Not signed in' };
+  }
 
   const item = SHOP_CATALOG.find((i) => i.id === itemId);
   if (!item) return { ok: false, error: 'Item not found' };
@@ -738,33 +810,61 @@ export async function equipShopItemViaSupabase(
   if (!owned.has(item.id) && (item.price > 0 || item.unlockTier)) {
     return { ok: false, error: 'Item not owned yet' };
   }
-  owned.add(item.id);
 
-  const patch = {
-    ownedItems: Array.from(owned),
-    equippedCue: item.category === 'cue' ? item.id : base.equippedCue,
-    equippedTable: item.category === 'table' ? item.id : base.equippedTable,
-    equippedVenue: item.category === 'venue' ? item.id : (base.equippedVenue || 'venue_billiard_cafe'),
-    equippedEffect: item.category === 'effect' ? item.id : base.equippedEffect,
-    avatar: item.category === 'avatar' ? item.id : base.avatar,
-    frame: item.category === 'frame' ? item.id : base.frame,
-  };
-  saveLocalSupabaseExtras(base.uid, patch);
+  try {
+    const { data, error } = await supabase.rpc('equip_shop_item', {
+      p_item_id: itemId,
+    });
+    if (error) {
+      const info = extractSupabaseErrorInfo(error);
+      if (isMissingColumnOrRpcError(error)) {
+        return {
+          ok: false,
+          error: 'Equip sync requires applying Supabase migration 20261130000000_zenn_economy_ranked_and_rewards.sql first.',
+        };
+      }
+      return { ok: false, error: info.message || 'Failed to equip item' };
+    }
 
-  return {
-    ok: true,
-    profile: {
-      ...base,
-      ownedItems: patch.ownedItems,
-      equippedCue: patch.equippedCue,
-      equippedTable: patch.equippedTable,
-      equippedVenue: patch.equippedVenue,
-      equippedEffect: patch.equippedEffect,
-      avatar: patch.avatar,
-      frame: patch.frame,
-      updatedAt: new Date().toISOString(),
-    },
-  };
+    const parsed = parseShopMutationPayload(data);
+    if (!parsed.ok) {
+      return { ok: false, error: parsed.error || 'Equip rejected by server' };
+    }
+
+    const nextOwned = Array.from(
+      new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(parsed.ownedItems || [...owned, item.id])]),
+    );
+    const patch = {
+      ownedItems: nextOwned,
+      equippedCue: parsed.equippedCue || (item.category === 'cue' ? item.id : base.equippedCue),
+      equippedTable: parsed.equippedTable || (item.category === 'table' ? item.id : base.equippedTable),
+      equippedVenue: parsed.equippedVenue || (item.category === 'venue' ? item.id : base.equippedVenue || 'venue_billiard_cafe'),
+      equippedEffect: parsed.equippedEffect || (item.category === 'effect' ? item.id : base.equippedEffect),
+      avatar: parsed.equippedAvatar || (item.category === 'avatar' ? item.id : base.avatar),
+      frame: parsed.equippedFrame || (item.category === 'frame' ? item.id : base.frame),
+    };
+    saveLocalSupabaseExtras(base.uid, patch);
+
+    return {
+      ok: true,
+      profile: {
+        ...base,
+        ownedItems: nextOwned,
+        equippedCue: patch.equippedCue,
+        equippedTable: patch.equippedTable,
+        equippedVenue: patch.equippedVenue,
+        equippedEffect: patch.equippedEffect,
+        avatar: patch.avatar,
+        frame: patch.frame,
+        updatedAt: new Date().toISOString(),
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: extractSupabaseErrorInfo(err).message || 'Network error while equipping item',
+    };
+  }
 }
 
 export async function equipProfileBackgroundViaSupabase(
@@ -827,7 +927,14 @@ export async function claimTierRewardViaSupabase(
   tier: RankTier,
   currentProfile?: UserProfile,
 ): Promise<
-  | { ok: true; reward: RankTierReward; profile: UserProfile }
+  | {
+      ok: true;
+      reward: RankTierReward;
+      grantedItemIds: string[];
+      catchupItemIds: string[];
+      grantedBackgroundIds: ProfileBackgroundId[];
+      profile: UserProfile;
+    }
   | { ok: false; error: string }
 > {
   const base = await resolveCurrentProfileSnapshot(currentProfile);
@@ -845,7 +952,7 @@ export async function claimTierRewardViaSupabase(
       if (isMissingColumnOrRpcError(error)) {
         return {
           ok: false,
-          error: 'Tier reward claim requires applying the Supabase migration SQL first.',
+          error: 'Tier reward claim requires applying Supabase migration 20261130000000_zenn_economy_ranked_and_rewards.sql first.',
         };
       }
       return { ok: false, error: info.message || 'Failed to verify tier reward claim on server' };
@@ -857,12 +964,32 @@ export async function claimTierRewardViaSupabase(
     }
 
     const reward = getRankTierReward(tier);
+    const directIds = getTierRewardItemIds(tier);
+    const prevOwnedSet = new Set(base.ownedItems || []);
+    const fallbackGranted = directIds.filter((id) => !prevOwnedSet.has(id));
+    const fallbackCatchup =
+      tier === 'Grandmaster'
+        ? getGrandmasterCatchupPack().itemIds.filter((id) => !directIds.includes(id) && !prevOwnedSet.has(id))
+        : [];
+    const grantedItemIds = parsed.grantedItems ?? fallbackGranted;
+    const catchupItemIds = parsed.catchupItems ?? fallbackCatchup;
+
+    const mergedTierItems =
+      tier === 'Grandmaster'
+        ? getGrandmasterCatchupPack().itemIds
+        : directIds;
     const nextOwnedItems = Array.from(
-      new Set([...(base.ownedItems || []), reward.avatarId, reward.frameId]),
+      new Set([...(parsed.ownedItems || []), ...(base.ownedItems || []), ...mergedTierItems]),
     );
+    const prevBgsSet = new Set(base.ownedBackgrounds || ['bg_starter']);
     const nextOwnedBackgrounds =
       parsed.ownedBackgrounds ??
-      normalizeOwnedBackgrounds([...(base.ownedBackgrounds || []), reward.backgroundId]);
+      normalizeOwnedBackgrounds([
+        ...(base.ownedBackgrounds || []),
+        reward.backgroundId,
+        ...(tier === 'Grandmaster' ? getGrandmasterCatchupPack().backgroundIds : []),
+      ]);
+    const grantedBackgroundIds = nextOwnedBackgrounds.filter((bg) => !prevBgsSet.has(bg));
     const nextClaimed =
       parsed.claimedTierRewards ??
       normalizeClaimedTierRewards([...(base.claimedTierRewards || []), tier]);
@@ -877,6 +1004,7 @@ export async function claimTierRewardViaSupabase(
     );
 
     saveLocalSupabaseExtras(base.uid, {
+      coinDelta: 0,
       ownedItems: nextOwnedItems,
       ownedBackgrounds: nextOwnedBackgrounds,
       claimedTierRewards: nextClaimed,
@@ -886,6 +1014,9 @@ export async function claimTierRewardViaSupabase(
     return {
       ok: true,
       reward,
+      grantedItemIds,
+      catchupItemIds,
+      grantedBackgroundIds,
       profile: {
         ...base,
         coins: nextCoins,
@@ -930,9 +1061,15 @@ export async function recordQuickAiMatchViaSupabase(params: {
   const base = await resolveCurrentProfileSnapshot(params.currentProfile);
   if (!base) return { ok: false, error: 'Not signed in' };
 
-  const xpEarned = params.won ? 45 : 18;
-  const coinsEarned = params.won ? Math.max(250, params.entryFee * 2) : 0;
-  const ratingDelta = params.won ? 12 : -6;
+  const xpEarned = params.won ? 80 + Math.min(75, params.shots * 5) : 30 + Math.min(30, params.shots * 3);
+  const calibratedEarned = computeCalibratedMatchCoins({
+    won: params.won,
+    entryFee: params.entryFee,
+    shots: params.shots,
+    gameMode: 'quick_match',
+    isBotOpponent: true,
+  });
+  const ratingDelta = params.won ? 14 : -7;
   const prevExtras = loadLocalSupabaseExtras(base.uid);
   const nextXp = base.xp + xpEarned;
   const nextLevel = Math.max(1, 1 + Math.floor(nextXp / 150));
@@ -943,11 +1080,40 @@ export async function recordQuickAiMatchViaSupabase(params: {
     won: params.won,
   });
 
-  const netCoinDelta = (prevExtras.coinDelta || 0) + coinsEarned - (params.won ? 0 : Math.min(base.coins, params.entryFee));
-  const nextCoins = Math.max(0, base.coins + coinsEarned - (params.won ? 0 : Math.min(base.coins, params.entryFee)));
+  let nextCoins = base.coins;
+  let coinsEarned = calibratedEarned;
+  let syncedWallet = false;
+
+  if (supabase && isSupabaseSessionActive()) {
+    try {
+      const { data, error } = await supabase.rpc('record_quick_ai_match', {
+        p_match_id: params.matchId,
+        p_won: params.won,
+        p_stake: Math.max(0, Math.floor(params.entryFee || 0)),
+        p_shots: Math.max(0, Math.floor(params.shots || 0)),
+        p_ball_mode: params.gameVariant === '9ball' ? '9_ball' : '8_ball',
+      });
+      if (!error && data && typeof data === 'object' && (data as Record<string, unknown>).ok === true) {
+        const rec = data as Record<string, unknown>;
+        if (typeof rec.coins === 'number') {
+          nextCoins = Math.max(0, Math.floor(rec.coins));
+          syncedWallet = true;
+        }
+        if (typeof rec.coins_delta === 'number') {
+          coinsEarned = params.won ? Math.max(0, Math.floor(rec.coins_delta)) : Math.max(0, Math.floor(rec.coins_delta));
+        }
+      }
+    } catch {
+      // Non-fatal fallback below for stats
+    }
+  }
+
+  if (!syncedWallet) {
+    coinsEarned = 0;
+  }
 
   saveLocalSupabaseExtras(base.uid, {
-    coinDelta: netCoinDelta,
+    coinDelta: syncedWallet ? 0 : (prevExtras.coinDelta || 0),
     xp: nextXp,
     level: nextLevel,
     rating: Math.max(400, base.rating + ratingDelta),
@@ -1230,6 +1396,105 @@ export function getSupabaseAuthErrorMessage(error: unknown, lang: Language): str
 }
 
 export type { OnlineMatchSettlementResult };
+
+export async function invokeRankedReferee(
+  action: RankedRefereeAction,
+  params: RankedRefereeRequestParams,
+): Promise<RankedRefereeNormalizedState> {
+  if (!supabase || !isSupabaseSessionActive()) {
+    return parseRankedRefereeResponse(
+      { ok: false, code: 'UNAUTHORIZED', error: 'Supabase session is not active.' },
+      params.matchId,
+    );
+  }
+
+  // Generate stable action_id ONCE so transient retries keep identical idempotency token
+  const stableActionId =
+    action === 'state' ? undefined : (params.actionId || '').trim() || createRefereeActionId();
+  let body: Record<string, unknown>;
+  try {
+    body = buildRefereeActionPayload(action, {
+      ...params,
+      ...(stableActionId ? { actionId: stableActionId } : {}),
+    });
+  } catch (err) {
+    return parseRankedRefereeResponse(
+      {
+        ok: false,
+        code: 'INVALID_REQUEST',
+        error: err instanceof Error ? err.message : 'Invalid referee payload',
+      },
+      params.matchId,
+    );
+  }
+
+  const maxAttempts = action === 'state' ? 2 : 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const { data, error } = await supabase.functions.invoke('ranked-referee', {
+        body,
+      });
+
+      if (!error) {
+        return parseRankedRefereeResponse(data, params.matchId);
+      }
+
+      // Extract structured JSON payload from FunctionsHttpError Response context if present
+      let errBody: Record<string, unknown> | null = null;
+      const errAny = error as unknown as { context?: unknown; message?: string; status?: number };
+      if (errAny?.context && typeof (errAny.context as Response).json === 'function') {
+        try {
+          const parsedCtx = await (errAny.context as Response).clone().json();
+          if (parsedCtx && typeof parsedCtx === 'object') {
+            errBody = parsedCtx as Record<string, unknown>;
+          }
+        } catch {
+          // Ignore non-JSON error body
+        }
+      }
+
+      const combinedPayload: Record<string, unknown> = {
+        ok: false,
+        ...(errBody || {}),
+        error: String(errBody?.error || errBody?.message || errAny?.message || 'Ranked referee error'),
+        code: String(errBody?.code || errBody?.error_code || (errAny?.status ? `HTTP_${errAny.status}` : 'REFEREE_ERROR')),
+      };
+
+      const normalized = parseRankedRefereeResponse(combinedPayload, params.matchId);
+
+      // Never retry SEQUENCE_CONFLICT with stale expected_seq; caller must call `state` to resync
+      if (isSequenceConflictCode(normalized.code, normalized.error)) {
+        return normalized;
+      }
+
+      if (attempt < maxAttempts && isTransientRefereeError(normalized.code, normalized.error)) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+        continue;
+      }
+
+      return normalized;
+    } catch (err) {
+      const info = extractSupabaseErrorInfo(err);
+      if (attempt < maxAttempts && isTransientRefereeError(info.code, info.message)) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+        continue;
+      }
+      return parseRankedRefereeResponse(
+        {
+          ok: false,
+          code: info.code || 'NETWORK_ERROR',
+          error: info.message || 'Network error calling ranked-referee',
+        },
+        params.matchId,
+      );
+    }
+  }
+
+  return parseRankedRefereeResponse(
+    { ok: false, code: 'NETWORK_ERROR', error: 'Ranked referee unreachable' },
+    params.matchId,
+  );
+}
 
 export async function settleOnlineMatchViaSupabase(params: {
   matchId: string;

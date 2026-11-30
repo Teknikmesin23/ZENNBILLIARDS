@@ -143,6 +143,41 @@ export const VenueBackdropDecor: React.FC<VenueBackdropDecorProps> = ({ venueId,
         </svg>
       );
 
+    case 'venue_tier_master':
+      return (
+        <svg
+          viewBox="0 0 1200 680"
+          preserveAspectRatio="xMidYMid slice"
+          className="pointer-events-none absolute inset-0 w-full h-full"
+          style={{ opacity: op }}
+          aria-hidden="true"
+        >
+          <rect x="38" y="0" width="44" height="680" fill="#180509" stroke="rgba(248,113,113,0.28)" strokeWidth="1.5" />
+          <rect x="1118" y="0" width="44" height="680" fill="#180509" stroke="rgba(248,113,113,0.28)" strokeWidth="1.5" />
+          <path d="M82,130 Q600,-30 1118,130" fill="none" stroke="rgba(248,113,113,0.3)" strokeWidth="2.2" />
+          <circle cx="110" cy="190" r="22" fill="rgba(251,191,36,0.22)" />
+          <circle cx="1090" cy="190" r="22" fill="rgba(251,191,36,0.22)" />
+        </svg>
+      );
+
+    case 'venue_tier_grandmaster':
+      return (
+        <svg
+          viewBox="0 0 1200 680"
+          preserveAspectRatio="xMidYMid slice"
+          className="pointer-events-none absolute inset-0 w-full h-full"
+          style={{ opacity: op }}
+          aria-hidden="true"
+        >
+          <polygon points="180,0 410,0 530,680 90,680" fill="rgba(253,224,71,0.045)" />
+          <polygon points="790,0 1020,0 1110,680 670,680" fill="rgba(253,224,71,0.045)" />
+          <rect x="36" y="0" width="52" height="680" fill="#140709" stroke="rgba(253,224,71,0.35)" strokeWidth="2" />
+          <rect x="1112" y="0" width="52" height="680" fill="#140709" stroke="rgba(253,224,71,0.35)" strokeWidth="2" />
+          <path d="M88,125 Q600,-45 1112,125" fill="none" stroke="rgba(253,224,71,0.34)" strokeWidth="2.5" />
+          <rect x="24" y="28" width="1152" height="624" rx="28" fill="none" stroke="rgba(253,224,71,0.22)" strokeWidth="1.5" />
+        </svg>
+      );
+
     case 'venue_billiard_cafe':
     default:
       return (

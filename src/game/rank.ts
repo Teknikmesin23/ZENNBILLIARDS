@@ -191,9 +191,11 @@ export interface RankTierReward {
   tier: RankTier;
   minPoints: number;
   coins: number;
+  cueId: string;
   avatarId: string;
   frameId: string;
   backgroundId: ProfileBackgroundId;
+  extraItemIds: readonly string[];
   titleEn: string;
   titleId: string;
   auraColor: string;
@@ -203,21 +205,25 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
   {
     tier: 'Silver',
     minPoints: 0,
-    coins: 500,
+    coins: 2500,
+    cueId: 'cue_tier_silver',
     avatarId: 'avatar_tier_silver',
     frameId: 'frame_silver_crest',
     backgroundId: 'bg_silver',
-    titleEn: 'Syndicate Initiate Crest',
+    extraItemIds: [],
+    titleEn: 'Syndicate Initiate Arsenal',
     titleId: 'Paket Pemula Sindikat',
     auraColor: '#94a3b8',
   },
   {
     tier: 'Gold',
     minPoints: 300,
-    coins: 1500,
+    coins: 6000,
+    cueId: 'cue_tier_gold',
     avatarId: 'avatar_tier_gold',
     frameId: 'frame_royal_gold',
     backgroundId: 'bg_gold',
+    extraItemIds: ['effect_tier_gold'],
     titleEn: 'Capo Sovereign Vault',
     titleId: 'Brankas Capo Sovereign',
     auraColor: '#fbbf24',
@@ -225,10 +231,12 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
   {
     tier: 'Platinum',
     minPoints: 900,
-    coins: 3500,
+    coins: 14000,
+    cueId: 'cue_tier_platinum',
     avatarId: 'avatar_tier_platinum',
     frameId: 'frame_platinum_prism',
     backgroundId: 'bg_platinum',
+    extraItemIds: ['effect_tier_platinum'],
     titleEn: 'High-Roller Prism Pack',
     titleId: 'Paket Prisma High-Roller',
     auraColor: '#38bdf8',
@@ -236,10 +244,12 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
   {
     tier: 'Diamond',
     minPoints: 1900,
-    coins: 7000,
+    coins: 28000,
+    cueId: 'cue_tier_diamond',
     avatarId: 'avatar_tier_diamond',
     frameId: 'frame_diamond_halo',
     backgroundId: 'bg_diamond',
+    extraItemIds: ['table_tier_diamond'],
     titleEn: 'Consigliere Halo Regalia',
     titleId: 'Regalia Consigliere Halo',
     auraColor: '#60a5fa',
@@ -247,10 +257,12 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
   {
     tier: 'Master',
     minPoints: 3150,
-    coins: 15000,
+    coins: 60000,
+    cueId: 'cue_tier_master',
     avatarId: 'avatar_tier_master',
     frameId: 'frame_master_sovereign',
     backgroundId: 'bg_master',
+    extraItemIds: ['venue_tier_master'],
     titleEn: 'Underboss Crimson Regalia',
     titleId: 'Regalia Crimson Underboss',
     auraColor: '#f87171',
@@ -258,18 +270,48 @@ export const RANK_TIER_REWARDS: readonly RankTierReward[] = [
   {
     tier: 'Grandmaster',
     minPoints: 6200,
-    coins: 35000,
+    coins: 150000,
+    cueId: 'cue_tier_grandmaster',
     avatarId: 'avatar_tier_grandmaster',
     frameId: 'frame_grandmaster_imperial',
     backgroundId: 'bg_grandmaster',
-    titleEn: 'Imperial Don Supreme Vault',
-    titleId: 'Mahkota Agung Don Imperial',
+    extraItemIds: ['table_tier_grandmaster', 'venue_tier_grandmaster', 'effect_tier_grandmaster'],
+    titleEn: 'Imperial Don Limited Edition Vault',
+    titleId: 'Paket Limited Edition Don Imperial',
     auraColor: '#fde047',
   },
 ] as const;
 
 export function getRankTierReward(tier: RankTier): RankTierReward {
   return RANK_TIER_REWARDS.find((r) => r.tier === tier) ?? RANK_TIER_REWARDS[0];
+}
+
+export function getTierRewardItemIds(tier: RankTier): string[] {
+  const reward = getRankTierReward(tier);
+  return Array.from(
+    new Set([reward.cueId, reward.avatarId, reward.frameId, ...reward.extraItemIds]),
+  );
+}
+
+export function getGrandmasterCatchupPack(): {
+  itemIds: string[];
+  backgroundIds: ProfileBackgroundId[];
+} {
+  const itemSet = new Set<string>();
+  const bgSet = new Set<ProfileBackgroundId>(['bg_starter']);
+  for (const reward of RANK_TIER_REWARDS) {
+    itemSet.add(reward.cueId);
+    itemSet.add(reward.avatarId);
+    itemSet.add(reward.frameId);
+    for (const extra of reward.extraItemIds) {
+      itemSet.add(extra);
+    }
+    bgSet.add(reward.backgroundId);
+  }
+  return {
+    itemIds: Array.from(itemSet),
+    backgroundIds: Array.from(bgSet),
+  };
 }
 
 export function normalizeClaimedTierRewards(raw: unknown): RankTier[] {
@@ -315,7 +357,14 @@ export function applyClaimTierReward(
   profile: UserProfile,
   tier: RankTier,
 ):
-  | { ok: true; reward: RankTierReward; profile: UserProfile }
+  | {
+      ok: true;
+      reward: RankTierReward;
+      grantedItemIds: string[];
+      catchupItemIds: string[];
+      grantedBackgroundIds: ProfileBackgroundId[];
+      profile: UserProfile;
+    }
   | { ok: false; error: string } {
   const status = getTierRewardStatus(profile, tier);
   if (status === 'claimed') {
@@ -324,13 +373,44 @@ export function applyClaimTierReward(
   if (status === 'locked') {
     return { ok: false, error: 'Rank tier not reached yet' };
   }
+
   const reward = getRankTierReward(tier);
-  const owned = Array.from(
-    new Set([...(profile.ownedItems || []), reward.avatarId, reward.frameId]),
-  );
-  const ownedBackgrounds = Array.from(
-    new Set(['bg_starter', ...(profile.ownedBackgrounds || []), reward.backgroundId]),
-  );
+  const prevItems = new Set(profile.ownedItems || []);
+  const prevBgs = new Set(['bg_starter', ...(profile.ownedBackgrounds || [])]);
+
+  const directIds = getTierRewardItemIds(tier);
+  const grantedItemIds: string[] = [];
+  const catchupItemIds: string[] = [];
+  const grantedBackgroundIds: ProfileBackgroundId[] = [];
+
+  for (const id of directIds) {
+    if (!prevItems.has(id)) {
+      prevItems.add(id);
+      grantedItemIds.push(id);
+    }
+  }
+  if (!prevBgs.has(reward.backgroundId)) {
+    prevBgs.add(reward.backgroundId);
+    grantedBackgroundIds.push(reward.backgroundId);
+  }
+
+  // First time claiming Grandmaster grants any unowned Silver..Master items & backgrounds FREE
+  if (tier === 'Grandmaster') {
+    const fullPack = getGrandmasterCatchupPack();
+    for (const id of fullPack.itemIds) {
+      if (!prevItems.has(id)) {
+        prevItems.add(id);
+        catchupItemIds.push(id);
+      }
+    }
+    for (const bg of fullPack.backgroundIds) {
+      if (!prevBgs.has(bg)) {
+        prevBgs.add(bg);
+        grantedBackgroundIds.push(bg);
+      }
+    }
+  }
+
   const claimed = Array.from(
     new Set([...normalizeClaimedTierRewards(profile.claimedTierRewards), tier]),
   );
@@ -338,11 +418,14 @@ export function applyClaimTierReward(
   return {
     ok: true,
     reward,
+    grantedItemIds,
+    catchupItemIds,
+    grantedBackgroundIds,
     profile: {
       ...profile,
       coins: Math.max(0, profile.coins + reward.coins),
-      ownedItems: owned,
-      ownedBackgrounds,
+      ownedItems: Array.from(prevItems),
+      ownedBackgrounds: Array.from(prevBgs),
       claimedTierRewards: claimed,
       updatedAt: new Date().toISOString(),
     },
@@ -464,9 +547,13 @@ export function getBotConfigForRank(playerRankPoints: number): RankedBotProfile 
   }
 }
 
+export const RANKED_MAX_WIN_DELTA = 42;
+export const RANKED_MAX_LOSS_DELTA = -35;
+
 /**
  * Authoritative Ranked RP calculation for human vs human matches.
- * Practice modes NEVER call this and produce 0 RP change.
+ * Faster early climb in Silver/Gold, tougher higher tiers, opponent strength
+ * scaling, single-match cap [-35, +42], and 0 RP floor.
  */
 export function computeHumanRankedDelta(
   playerRankPoints: number,
@@ -476,27 +563,41 @@ export function computeHumanRankedDelta(
   const playerRank = getRankFromPoints(playerRankPoints);
   const oppRank = getRankFromPoints(opponentRankPoints);
   const tierDiff = getTierIndex(oppRank.tier) - getTierIndex(playerRank.tier);
+  const rpDiffStep = Math.round((oppRank.points - playerRank.points) / 400);
 
   if (won) {
-    const bonus = Math.max(-6, Math.min(12, tierDiff * 4));
-    return Math.max(18, 26 + bonus);
+    const baseWin =
+      playerRank.tier === 'Silver'
+        ? 34
+        : playerRank.tier === 'Gold'
+          ? 30
+          : playerRank.tier === 'Platinum'
+            ? 26
+            : playerRank.tier === 'Diamond'
+              ? 23
+              : playerRank.tier === 'Master'
+                ? 20
+                : 18;
+    const strengthBonus = Math.max(-6, Math.min(12, tierDiff * 4 + rpDiffStep * 2));
+    return Math.min(RANKED_MAX_WIN_DELTA, Math.max(12, baseWin + strengthBonus));
   }
 
   const baseLoss =
     playerRank.tier === 'Silver'
-      ? 12
+      ? 10
       : playerRank.tier === 'Gold'
-        ? 16
+        ? 14
         : playerRank.tier === 'Platinum'
-          ? 20
+          ? 18
           : playerRank.tier === 'Diamond'
-            ? 23
+            ? 22
             : playerRank.tier === 'Master'
               ? 26
               : 28;
-  const penaltyAdjust = Math.max(-5, Math.min(6, -tierDiff * 2));
-  const actualDelta = -(baseLoss + penaltyAdjust);
-  const nextPoints = Math.max(0, playerRank.points + actualDelta);
+  const penaltyAdjust = Math.max(-7, Math.min(6, -(tierDiff * 2 + rpDiffStep)));
+  const rawLoss = -Math.min(Math.abs(RANKED_MAX_LOSS_DELTA), Math.max(6, baseLoss + penaltyAdjust));
+  const clampedDelta = Math.max(RANKED_MAX_LOSS_DELTA, rawLoss);
+  const nextPoints = Math.max(0, playerRank.points + clampedDelta);
   return nextPoints - playerRank.points;
 }
 
@@ -509,9 +610,9 @@ export function computeBotRankedDelta(playerRankPoints: number, won: boolean): n
   if (won) {
     switch (playerRank.tier) {
       case 'Silver':
-        return 16;
+        return 18;
       case 'Gold':
-        return 13;
+        return 14;
       case 'Platinum':
         return 10;
       case 'Diamond':
@@ -533,10 +634,95 @@ export function computeBotRankedDelta(playerRankPoints: number, won: boolean): n
           : playerRank.tier === 'Diamond'
             ? 22
             : playerRank.tier === 'Master'
-              ? 25
-              : 28;
+              ? 26
+              : 29;
   const nextPoints = Math.max(0, playerRank.points - lossAmount);
   return nextPoints - playerRank.points;
+}
+
+/**
+ * Diminishes RP gains if playing the same human opponent repeatedly within a short window.
+ * Losses are never reduced so conceding or throwing does not evade penalty.
+ */
+export function computeAntiFarmDampenedDelta(
+  rawDelta: number,
+  recentMatchesVsSameOpponent: number,
+): number {
+  if (rawDelta <= 0 || recentMatchesVsSameOpponent < 2) {
+    return rawDelta;
+  }
+  if (recentMatchesVsSameOpponent >= 5) {
+    return 0;
+  }
+  if (recentMatchesVsSameOpponent >= 4) {
+    return Math.max(1, Math.round(rawDelta * 0.25));
+  }
+  if (recentMatchesVsSameOpponent >= 3) {
+    return Math.max(2, Math.round(rawDelta * 0.45));
+  }
+  return Math.max(4, Math.round(rawDelta * 0.65));
+}
+
+export function formatRankedRpReason(params: {
+  won: boolean;
+  rpDelta: number;
+  playerRankBefore: number;
+  opponentRankPoints?: number;
+  isBotOpponent?: boolean;
+  serverVerified?: boolean;
+  antiFarmDampened?: boolean;
+  language?: 'en' | 'id';
+}): string {
+  const isId = params.language === 'id';
+  if (params.serverVerified === false) {
+    return isId
+      ? 'Pertandingan belum terverifikasi server ranked-referee (0 RP).'
+      : 'Match not server-verified by ranked-referee (0 RP).';
+  }
+  if (params.antiFarmDampened && params.won) {
+    return isId
+      ? 'Proteksi anti-farming aktif untuk lawan berulang dalam waktu singkat.'
+      : 'Anti-farming protection applied for repeated matches vs same opponent.';
+  }
+  const myRank = getRankFromPoints(params.playerRankBefore);
+  if (params.isBotOpponent) {
+    return params.won
+      ? isId
+        ? `Menang vs Ranked Bot terverifikasi (${myRank.tier}).`
+        : `Server-verified win vs Ranked Bot (${myRank.tier} pacing).`
+      : isId
+        ? `Kalah vs Ranked Bot di tier ${myRank.tier}.`
+        : `Loss vs Ranked Bot in ${myRank.tier} tier.`;
+  }
+  if (typeof params.opponentRankPoints === 'number') {
+    const oppRank = getRankFromPoints(params.opponentRankPoints);
+    const diff = oppRank.points - myRank.points;
+    if (diff >= 150) {
+      return params.won
+        ? isId
+          ? `Menang lawan peringkat lebih tinggi (${oppRank.label}) · Bonus RP.`
+          : `Victory over higher-rated opponent (${oppRank.label}) · Bonus RP.`
+        : isId
+          ? `Kalah lawan peringkat lebih tinggi (${oppRank.label}) · Penalti diringankan.`
+          : `Loss vs higher-rated opponent (${oppRank.label}) · Reduced loss.`;
+    }
+    if (diff <= -150) {
+      return params.won
+        ? isId
+          ? `Menang sesuai unggulan di ${myRank.tier} (${params.rpDelta >= 0 ? `+${params.rpDelta}` : params.rpDelta} RP).`
+          : `Favored victory in ${myRank.tier} tier (${params.rpDelta >= 0 ? `+${params.rpDelta}` : params.rpDelta} RP).`
+        : isId
+          ? `Kalah dari peringkat lebih rendah (${oppRank.label}).`
+          : `Upset loss vs lower-rated opponent (${oppRank.label}).`;
+    }
+  }
+  return params.won
+    ? isId
+      ? `Kemenangan seimbang terverifikasi di tier ${myRank.tier}.`
+      : `Balanced server-verified victory in ${myRank.tier} tier.`
+    : isId
+      ? `Kekalahan seimbang di tier ${myRank.tier}.`
+      : `Even-tier match loss in ${myRank.tier} tier.`;
 }
 
 export function createEmptyBreakdown(): PlayerStatsBreakdown {

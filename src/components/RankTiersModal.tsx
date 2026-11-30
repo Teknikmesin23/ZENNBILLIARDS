@@ -24,11 +24,13 @@ import {
   getRankTierReward,
   getRankedWinRatePct,
   getTierIndex,
+  getTierRewardItemIds,
   getTierRewardStatus,
   normalizePlayerStats,
   RANK_TIER_GROUPS,
   RANK_TIER_REWARDS,
 } from '../game/rank.ts';
+import { SHOP_CATALOG } from '../game/constants.ts';
 import { getProfileBackground, normalizeOwnedBackgrounds } from '../game/backgrounds.ts';
 import type { RankTier, UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
@@ -460,6 +462,11 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                     </span>
                   </div>
 
+                  <div className="rounded-xl bg-amber-400/8 border border-amber-300/25 px-3 py-2 text-[11px] text-amber-200/90 flex items-center gap-2">
+                    <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>{t(language, 'grandmasterCatchupBanner')}</span>
+                  </div>
+
                   {claimError && (
                     <div
                       data-testid="tier-reward-claim-error"
@@ -508,10 +515,15 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                               size="md"
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className={`text-xs font-display font-black ${rewardVis.pillText}`}>
                                   {reward.tier}
                                 </span>
+                                {reward.tier === 'Grandmaster' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-amber-500/30 to-rose-500/25 border border-amber-300/60 text-[8px] font-black uppercase tracking-wider text-amber-200">
+                                    {t(language, 'rarityLimitedEdition')}
+                                  </span>
+                                )}
                                 <span className="text-[10px] font-mono-tabular font-bold text-amber-300 inline-flex items-center gap-0.5">
                                   <Coins className="w-3 h-3" />+{reward.coins.toLocaleString()}
                                 </span>
@@ -523,6 +535,25 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                                 {reward.minPoints.toLocaleString()} RP
                               </div>
                             </div>
+                          </div>
+
+                          {/* Complete Tier Gear Bundle (Cue + Table/Venue/Effect + Avatar + Frame) */}
+                          <div className="flex flex-wrap gap-1">
+                            {getTierRewardItemIds(reward.tier)
+                              .map((itemId) => SHOP_CATALOG.find((item) => item.id === itemId))
+                              .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                              .map((item) => (
+                                <span
+                                  key={item.id}
+                                  className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold truncate max-w-full ${
+                                    item.isLimitedEdition
+                                      ? 'bg-amber-500/15 border-amber-300/45 text-amber-200'
+                                      : 'bg-white/[0.04] border-white/10 text-zinc-200'
+                                  }`}
+                                >
+                                  {item.name}
+                                </span>
+                              ))}
                           </div>
 
                           {/* Exclusive Tier Profile Background Strip */}

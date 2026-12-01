@@ -4,6 +4,7 @@ import {
   buildRefereeActionPayload,
   canSettleRankedMatchRp,
   createRefereeActionId,
+  extractShotInputFromRefereeAction,
   formatRankedRefereeErrorMessage,
   isSequenceConflictCode,
   isTransientRefereeError,
@@ -34,6 +35,22 @@ test('buildRefereeActionPayload enforces match_id, expected_seq, and action_id r
     match_id: 'match-123',
     expected_seq: 4,
     action_id: actionId,
+    shot: {
+      angle: 0.75,
+      power: 0.85,
+      spinX: 0.1,
+      spinY: -0.2,
+      cueBallPos: { x: 250, y: 250 },
+    },
+    angle: 0.75,
+    power: 0.85,
+    spinX: 0.1,
+    spinY: -0.2,
+    cueBallPos: { x: 250, y: 250 },
+  });
+
+  const extracted = extractShotInputFromRefereeAction(shotPayload);
+  assert.deepEqual(extracted, {
     angle: 0.75,
     power: 0.85,
     spinX: 0.1,

@@ -158,11 +158,14 @@ test('computeCalibratedMatchCoins scales meaningfully for the 5k-500k economy', 
     shots: 8,
     gameMode: 'practice',
   });
-  assert.ok(rankedWin > practiceWin && rankedWin >= 1200);
-  assert.equal(
-    computeCalibratedMatchCoins({ won: true, entryFee: 5000, shots: 5, gameMode: 'private_room' }),
-    10000,
-  );
+  assert.ok(rankedWin > practiceWin && rankedWin >= 1600);
+  const stakedPrivateWin = computeCalibratedMatchCoins({
+    won: true,
+    entryFee: 5000,
+    shots: 5,
+    gameMode: 'private_room',
+  });
+  assert.ok(stakedPrivateWin >= 10800 && stakedPrivateWin <= 11000);
 });
 
 test('applyLocalShopPurchase enforces coins, blocks tier-locked items, and persists calibrated purchases', () => {

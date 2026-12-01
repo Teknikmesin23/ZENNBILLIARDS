@@ -496,14 +496,24 @@ export function AppContent() {
       opponent: OnlineParticipantMeta;
       shots: number;
       durationSec: number;
-    }): Promise<{ xpEarned: number; coinsEarned: number; ratingDelta: number }> => {
+      sessionId?: string;
+    }): Promise<{
+      xpEarned: number;
+      coinsEarned: number;
+      baseCoinsEarned?: number;
+      betCoinsWon?: number;
+      ratingDelta: number;
+    }> => {
       const curProf = profileRef.current;
-      if (!curProf) return { xpEarned: 0, coinsEarned: 0, ratingDelta: 0 };
+      if (!curProf) return { xpEarned: 0, coinsEarned: 0, baseCoinsEarned: 0, betCoinsWon: 0, ratingDelta: 0 };
 
       if (isSupabaseAccount) {
-        const matchId = `qm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const resolvedSessionId = payload.sessionId ?? practiceConfig.sessionId;
+        const matchId =
+          resolvedSessionId || `qm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
         const rpcRes = await recordQuickAiMatchViaSupabase({
           matchId,
+          sessionId: resolvedSessionId,
           won: payload.won,
           entryFee: payload.entryFee,
           shots: payload.shots,
@@ -522,6 +532,8 @@ export function AppContent() {
           return {
             xpEarned: rpcRes.xpEarned || 0,
             coinsEarned: rpcRes.coinsEarned || 0,
+            baseCoinsEarned: rpcRes.baseCoinsEarned,
+            betCoinsWon: rpcRes.betCoinsWon,
             ratingDelta: rpcRes.ratingDelta || 0,
           };
         }
@@ -544,10 +556,12 @@ export function AppContent() {
       return {
         xpEarned: settled.xpEarned,
         coinsEarned: settled.coinsEarned,
+        baseCoinsEarned: settled.baseCoinsEarned,
+        betCoinsWon: settled.betPotWon,
         ratingDelta: settled.ratingDelta,
       };
     },
-    [isSupabaseAccount, practiceConfig.variant, refreshMyGuildSummary, token],
+    [isSupabaseAccount, practiceConfig.sessionId, practiceConfig.variant, refreshMyGuildSummary, token],
   );
 
   const handleLogout = async () => {
@@ -706,6 +720,9 @@ export function AppContent() {
               }
             }
           }}
+          onWalletCoinsSync={(coins) => {
+            setProfile((prev) => (prev ? { ...prev, coins } : prev));
+          }}
           onRoomChange={setRoom}
           onMatchStarted={(match) => {
             setRoom(null);
@@ -733,6 +750,9 @@ export function AppContent() {
           playerCoins={profile.coins}
           playerProfile={profile}
           language={settings.language}
+          onWalletCoinsSync={(coins) => {
+            setProfile((prev) => (prev ? { ...prev, coins } : prev));
+          }}
           onStartServerMatch={(matchPayload) => {
             setActiveOnlineMatch(matchPayload as unknown as OnlineMatchInit);
             setModal(null);
@@ -746,6 +766,7 @@ export function AppContent() {
               isQuickMatch: true,
               entryFee: cfg.entryFee,
               opponent: cfg.opponent,
+              sessionId: cfg.sessionId,
             });
             setActiveOnlineMatch(null);
             setModal(null);

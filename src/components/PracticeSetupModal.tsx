@@ -15,6 +15,7 @@ export interface PracticeLaunchConfig {
   isQuickMatch?: boolean;
   entryFee?: number;
   opponent?: OnlineParticipantMeta;
+  sessionId?: string;
 }
 
 interface PracticeSetupModalProps {

@@ -6,7 +6,11 @@ import { pickRandomQuickMatchOpponent } from '../game/quickMatchAi.ts';
 import type { GameVariant, OnlineParticipantMeta, UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import { t, type Language } from '../services/i18n.ts';
-import { isSupabaseSessionActive } from '../services/supabase.ts';
+import {
+  fetchMyWalletCoinsViaSupabase,
+  isSupabaseSessionActive,
+  startQuickAiMatchViaSupabase,
+} from '../services/supabase.ts';
 import {
   joinSupabaseMatchmaking,
   leaveSupabaseMatchmaking,
@@ -36,11 +40,13 @@ interface QuickMatchModalProps {
   playerCoins: number;
   playerProfile: UserProfile;
   language?: Language;
+  onWalletCoinsSync?: (coins: number) => void;
   onStartServerMatch: (matchPayload: ServerStartedMatchPayload) => void;
   onStartQuickMatch: (cfg: {
     variant: GameVariant;
     entryFee: number;
     opponent: OnlineParticipantMeta;
+    sessionId?: string;
   }) => void;
   onOpenPrivateRoom?: () => void;
   onClose: () => void;
@@ -50,6 +56,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
   playerCoins,
   playerProfile,
   language = 'en',
+  onWalletCoinsSync,
   onStartServerMatch,
   onStartQuickMatch,
   onOpenPrivateRoom,
@@ -132,6 +139,13 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
     });
 
     if (joinRes.status === 'matched') {
+      if (typeof joinRes.coins === 'number') {
+        onWalletCoinsSync?.(joinRes.coins);
+      } else if (resolvedFee > 0 && isSupabaseSessionActive()) {
+        void fetchMyWalletCoinsViaSupabase(playerProfile.uid).then((c) => {
+          if (typeof c === 'number') onWalletCoinsSync?.(c);
+        });
+      }
       launchMatchedInit(joinRes.matchInit as unknown as ServerStartedMatchPayload);
       return;
     }
@@ -148,11 +162,20 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
       return;
     }
 
+    if (typeof joinRes.coins === 'number') {
+      onWalletCoinsSync?.(joinRes.coins);
+    }
+
     // Subscribe to realtime match notifications for immediate human match pairing
     queueUnsubRef.current = subscribeSupabaseMatchmakingQueue(playerProfile.uid, async (matchId) => {
       if (resolvedLockRef.current) return;
       const loaded = await loadSupabaseMatch(matchId).catch(() => null);
       if (loaded && !resolvedLockRef.current) {
+        if (resolvedFee > 0 && isSupabaseSessionActive()) {
+          void fetchMyWalletCoinsViaSupabase(playerProfile.uid).then((c) => {
+            if (typeof c === 'number') onWalletCoinsSync?.(c);
+          });
+        }
         const init = buildRestoredMatchInit(playerProfile.uid, loaded, loaded.roomId ?? null);
         launchMatchedInit(init as unknown as ServerStartedMatchPayload);
       }
@@ -165,7 +188,9 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
       if (elapsed >= HUMAN_QUEUE_TIMEOUT_SEC && !resolvedLockRef.current) {
         resolvedLockRef.current = true;
         stopSearching();
-        void leaveSupabaseMatchmaking();
+        void leaveSupabaseMatchmaking().then((res) => {
+          if (typeof res.coins === 'number') onWalletCoinsSync?.(res.coins);
+        });
         const picked = pickRandomQuickMatchOpponent();
         setBotProfile({
           username: picked.username,
@@ -184,6 +209,13 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
       if (resolvedLockRef.current) return;
       const pollRes = await pollSupabaseMatchmaking('quick', playerProfile.uid);
       if (pollRes.status === 'matched') {
+        if (typeof pollRes.coins === 'number') {
+          onWalletCoinsSync?.(pollRes.coins);
+        } else if (resolvedFee > 0 && isSupabaseSessionActive()) {
+          void fetchMyWalletCoinsViaSupabase(playerProfile.uid).then((c) => {
+            if (typeof c === 'number') onWalletCoinsSync?.(c);
+          });
+        }
         launchMatchedInit(pollRes.matchInit as unknown as ServerStartedMatchPayload);
       } else if (pollRes.status === 'error' && pollRes.reason !== 'connection_failed') {
         stopSearching();
@@ -210,16 +242,39 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
       setLocalError(botRes.message);
       return;
     }
+    if (typeof botRes.coins === 'number') {
+      onWalletCoinsSync?.(botRes.coins);
+    }
     onStartServerMatch(botRes.matchInit as unknown as ServerStartedMatchPayload);
   };
 
-  const handleStartOfflineBotMatch = () => {
+  const handleStartOfflineBotMatch = async () => {
+    if (startingBot) return;
     audioEngine.playClick();
+    setLocalError(null);
+    const sessionId = `qai_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    if (isSupabaseSessionActive()) {
+      setStartingBot(true);
+      const startRes = await startQuickAiMatchViaSupabase({
+        matchId: sessionId,
+        entryFee: resolvedFee,
+        gameVariant: variant,
+      });
+      setStartingBot(false);
+      if (!startRes.ok) {
+        setLocalError(startRes.error || t(language, 'roomInsufficientCoins'));
+        return;
+      }
+      if (typeof startRes.coins === 'number') {
+        onWalletCoinsSync?.(startRes.coins);
+      }
+    }
     const bot = pickRandomQuickMatchOpponent();
     onStartQuickMatch({
       variant,
       entryFee: resolvedFee,
       opponent: bot,
+      sessionId,
     });
   };
 
@@ -227,7 +282,9 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
     audioEngine.playClick();
     stopSearching();
     if (phase === 'searching' || phase === 'bot_notice') {
-      void leaveSupabaseMatchmaking();
+      void leaveSupabaseMatchmaking().then((res) => {
+        if (typeof res.coins === 'number') onWalletCoinsSync?.(res.coins);
+      });
     }
     onClose();
   };
@@ -533,11 +590,12 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={handleStartOfflineBotMatch}
+              disabled={startingBot}
+              onClick={() => void handleStartOfflineBotMatch()}
               data-testid="quickmatch-offline-bot-btn"
               className="flex-1 py-3 px-4 rounded-2xl neu-btn-gold text-xs sm:text-sm font-black flex items-center justify-center gap-2 cursor-pointer"
             >
-              <Bot className="w-4 h-4" />
+              {startingBot ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
               <span>{t(language, 'startOfflineBotMatch')}</span>
             </button>
           </div>

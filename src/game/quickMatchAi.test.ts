@@ -43,11 +43,13 @@ test('pickRandomQuickMatchOpponent selects elite Pro AI challenger across rng ra
   assert.equal(first.isBot, true);
 });
 
-test('computeQuickMatchClientSettlement awards net stake, positive Elo, and handles level-up XP', () => {
+test('computeQuickMatchClientSettlement awards net stake + base coins, positive Elo, and handles level-up XP', () => {
   const base = makeProfile({ coins: 15000, level: 1, xp: 60 });
   const res = computeQuickMatchClientSettlement(base, 2150, true, 1000, 8);
-  assert.equal(res.coinsEarned, 2000);
-  assert.equal(res.nextProfile.coins, 16000);
+  assert.equal(res.betPotWon, 2000);
+  assert.ok(res.baseCoinsEarned >= 650 && res.baseCoinsEarned <= 1000);
+  assert.equal(res.coinsEarned, res.baseCoinsEarned + 2000);
+  assert.equal(res.nextProfile.coins, 14000 + res.coinsEarned);
   assert.ok(res.ratingDelta >= 25);
   assert.equal(res.nextProfile.wins, 1);
   assert.equal(res.nextProfile.matches, 1);
@@ -55,14 +57,16 @@ test('computeQuickMatchClientSettlement awards net stake, positive Elo, and hand
   assert.ok(res.nextProfile.xp < 175);
 });
 
-test('computeQuickMatchClientSettlement deducts stake on loss and grants free-mode consolation', () => {
+test('computeQuickMatchClientSettlement deducts stake on loss while still awarding completed-match base coins', () => {
   const base = makeProfile({ coins: 15000 });
   const stakedLoss = computeQuickMatchClientSettlement(base, 2100, false, 2500, 4);
-  assert.equal(stakedLoss.coinsEarned, 0);
-  assert.equal(stakedLoss.nextProfile.coins, 12500);
+  assert.equal(stakedLoss.betPotWon, 0);
+  assert.ok(stakedLoss.baseCoinsEarned >= 200 && stakedLoss.baseCoinsEarned <= 400);
+  assert.equal(stakedLoss.nextProfile.coins, 15000 - 2500 + stakedLoss.baseCoinsEarned);
   assert.equal(stakedLoss.nextProfile.losses, 1);
 
   const freeLoss = computeQuickMatchClientSettlement(base, 2100, false, 0, 4);
-  assert.equal(freeLoss.coinsEarned, 140);
-  assert.equal(freeLoss.nextProfile.coins, 15140);
+  assert.equal(freeLoss.coinsEarned, freeLoss.baseCoinsEarned);
+  assert.ok(freeLoss.coinsEarned >= 200 && freeLoss.coinsEarned <= 400);
+  assert.equal(freeLoss.nextProfile.coins, 15000 + freeLoss.coinsEarned);
 });

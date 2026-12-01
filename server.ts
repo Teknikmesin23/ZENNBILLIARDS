@@ -7,7 +7,6 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import {
   BILLIARD_EMOTES,
-  DAILY_REWARD_SCHEDULE,
   DEFAULT_FREE_OWNED_ITEMS,
   getCueStats,
   PHYSICS_PARAMS,
@@ -17,6 +16,7 @@ import {
   TURN_DURATION_MS,
 } from './src/game/constants.ts';
 import { isValidCustomAvatarUrl } from './src/game/avatarCrop.ts';
+import { evaluateDailyRewardClaim } from './src/game/dailyReward.ts';
 import { applyXpProgress, calculateEloDelta, computeMatchRewards } from './src/game/elo.ts';
 import {
   applyCueShot,
@@ -1193,8 +1193,31 @@ function finalizeMatch(match: AuthoritativeMatch, winnerSlot: PlayerSlot, winRea
   const deltaA = calculateEloDelta(ratingA, ratingB, aWon);
   const deltaB = calculateEloDelta(ratingB, ratingA, !aWon);
 
-  const rewA = computeMatchRewards(aWon, match.entryFee, match.rules.shotCountA);
-  const rewB = computeMatchRewards(!aWon, match.entryFee, match.rules.shotCountB);
+  const pA2 = match.playerA2 && !match.playerA2.isBot ? getOrCreateProfile(match.playerA2.uid) : null;
+  const pB2 = match.playerB2 && !match.playerB2.isBot ? getOrCreateProfile(match.playerB2.uid) : null;
+  const potShare = match.entryFee > 0 ? match.entryFee * 2 : 0;
+  const buildSeatRewards = (won: boolean, shots: number, seatProf: UserProfile | null, opp: MatchParticipant) => {
+    const baseRew = computeMatchRewards(
+      won,
+      0,
+      shots,
+      match.gameMode,
+      Boolean(opp.isBot),
+      seatProf?.rankPoints ?? 0,
+      match.matchFormat,
+    );
+    const betPot = won && shots > 0 ? potShare : 0;
+    return {
+      xpEarned: baseRew.xpEarned,
+      baseCoinsEarned: baseRew.baseCoinsEarned,
+      betPotWon: betPot,
+      coinsEarned: baseRew.baseCoinsEarned + betPot,
+    };
+  };
+  const rewA = buildSeatRewards(aWon, match.rules.shotCountA, pA, match.playerB);
+  const rewB = buildSeatRewards(!aWon, match.rules.shotCountB, pB, match.playerA);
+  const rewA2 = buildSeatRewards(aWon, match.rules.shotCountA, pA2, match.playerB);
+  const rewB2 = buildSeatRewards(!aWon, match.rules.shotCountB, pB2, match.playerA);
   const isRanked = match.gameMode === 'online_ranked';
 
   interface SeatSettlementResult {
@@ -1209,7 +1232,7 @@ function finalizeMatch(match: AuthoritativeMatch, winnerSlot: PlayerSlot, winRea
     seat: MatchParticipant,
     opponentSeat: MatchParticipant,
     won: boolean,
-    rew: ReturnType<typeof computeMatchRewards>,
+    rew: { xpEarned: number; coinsEarned: number; baseCoinsEarned: number; betPotWon: number },
     delta: number,
     shots: number,
   ): SeatSettlementResult => {
@@ -1274,8 +1297,8 @@ function finalizeMatch(match: AuthoritativeMatch, winnerSlot: PlayerSlot, winRea
 
   const resA = settleSeat(match.playerA, match.playerB, aWon, rewA, deltaA, match.rules.shotCountA);
   const resB = settleSeat(match.playerB, match.playerA, !aWon, rewB, deltaB, match.rules.shotCountB);
-  if (match.playerA2) settleSeat(match.playerA2, match.playerB, aWon, rewA, deltaA, match.rules.shotCountA);
-  if (match.playerB2) settleSeat(match.playerB2, match.playerA, !aWon, rewB, deltaB, match.rules.shotCountB);
+  if (match.playerA2) settleSeat(match.playerA2, match.playerB, aWon, rewA2, deltaA, match.rules.shotCountA);
+  if (match.playerB2) settleSeat(match.playerB2, match.playerA, !aWon, rewB2, deltaB, match.rules.shotCountB);
 
   if (match.roomId) {
     const room = roomsById.get(match.roomId);
@@ -1943,7 +1966,7 @@ async function startServer() {
     res.json({ profile });
   });
 
-  // Daily Reward Claim (Server Cooldown Guard)
+  // Daily Reward Claim (Server Cooldown Guard, Strict Asia/Makassar Unlimited Streak)
   app.post('/api/rewards/daily', async (req, res) => {
     const identity = await authenticateBearer(req.headers.authorization);
     if (!identity) {
@@ -1951,22 +1974,31 @@ async function startServer() {
       return;
     }
     const profile = getOrCreateProfile(identity.uid);
-    const today = new Date().toISOString().slice(0, 10);
-    if (profile.lastDailyClaim === today) {
-      res.status(409).json({ error: 'Daily reward already claimed today.' });
+    const claim = evaluateDailyRewardClaim(profile.lastDailyClaim, profile.dailyStreak);
+    if (!claim.canClaim) {
+      res.status(409).json({ error: 'Daily reward already claimed today (Asia/Makassar).' });
       return;
     }
 
-    const nextStreak = (profile.dailyStreak % DAILY_REWARD_SCHEDULE.length) + 1;
-    const rewardCoins = DAILY_REWARD_SCHEDULE[nextStreak - 1];
-    profile.coins += rewardCoins;
-    profile.dailyStreak = nextStreak;
-    profile.lastDailyClaim = today;
+    profile.coins += claim.nextRewardCoins;
+    profile.dailyStreak = claim.nextStreak;
+    profile.lastDailyClaim = claim.todayKey;
     profile.updatedAt = new Date().toISOString();
 
-    const tx = recordTransaction(profile.uid, rewardCoins, 'daily_reward', `day_${nextStreak}_${today}`);
+    const tx = recordTransaction(
+      profile.uid,
+      claim.nextRewardCoins,
+      'daily_reward',
+      `day_${claim.nextStreak}_${claim.todayKey}`,
+    );
     scheduleSaveServerState();
-    res.json({ profile, rewardCoins, transaction: tx });
+    res.json({
+      profile,
+      rewardCoins: claim.nextRewardCoins,
+      streak: claim.nextStreak,
+      streakReset: claim.streakReset,
+      transaction: tx,
+    });
   });
 
   // Match History & Transactions
@@ -2431,6 +2463,11 @@ async function startServer() {
         ? req.body.opponentAvatar.trim().slice(0, 64)
         : 'avatar_master';
 
+    if (won && duration < 12) {
+      res.status(400).json({ error: 'Match completed too quickly to verify reward eligibility.' });
+      return;
+    }
+
     if (fee > profile.coins) {
       res.status(400).json({ error: 'Insufficient coins for selected Quick Match stake.' });
       return;
@@ -2441,7 +2478,7 @@ async function startServer() {
       recordTransaction(profile.uid, -fee, 'match_entry', 'quick_ai_match');
     }
 
-    const rew = computeMatchRewards(won, fee, shots);
+    const rew = computeMatchRewards(won, fee, shots, 'quick_match', true, profile.rankPoints ?? 0, '1v1');
     const delta = calculateEloDelta(profile.rating, oppRating, won);
     const prog = applyXpProgress(profile.level, profile.xp, rew.xpEarned);
 
@@ -2491,6 +2528,8 @@ async function startServer() {
       profile,
       xpEarned: rew.xpEarned,
       coinsEarned: rew.coinsEarned,
+      baseCoinsEarned: rew.baseCoinsEarned,
+      betCoinsWon: rew.betPotWon,
       ratingDelta: delta,
     });
   });

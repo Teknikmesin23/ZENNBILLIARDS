@@ -49,6 +49,8 @@ export interface MatchResultSummary {
   playerB2?: { uid: string; username: string; avatar: string; customAvatarUrl?: string; frame: string };
   xpEarned: number;
   coinsEarned: number;
+  baseCoinsEarned?: number;
+  betCoinsWon?: number;
   ratingDelta: number;
   rematchRequestedByOpponent: boolean;
   rematchRequestedByYou: boolean;
@@ -134,7 +136,15 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
     !result.isPractice && (result.rematchStatus === 'requested' || result.rematchRequestedByYou);
 
   const rankDelta = result.rankDelta ?? 0;
-  const safeCoinsEarned = Number.isFinite(result.coinsEarned) ? result.coinsEarned : 0;
+  const safeCoinsEarned = Number.isFinite(result.coinsEarned) ? Math.max(0, Math.floor(result.coinsEarned)) : 0;
+  const safeBaseCoins =
+    typeof result.baseCoinsEarned === 'number' && Number.isFinite(result.baseCoinsEarned)
+      ? Math.max(0, Math.floor(result.baseCoinsEarned))
+      : undefined;
+  const safeBetPot =
+    typeof result.betCoinsWon === 'number' && Number.isFinite(result.betCoinsWon)
+      ? Math.max(0, Math.floor(result.betCoinsWon))
+      : 0;
   const safeDurationSec = Number.isFinite(result.durationSec) ? Math.max(0, result.durationSec) : 0;
 
   const eyebrowLabel = youWon
@@ -412,6 +422,13 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
               >
                 {isPending ? '--' : `+${safeCoinsEarned.toLocaleString()}`}
               </div>
+              {!isPending &&
+                (safeBetPot > 0 || (typeof safeBaseCoins === 'number' && safeBaseCoins > 0 && safeBaseCoins !== safeCoinsEarned)) && (
+                  <div className="text-[10px] font-mono-tabular text-[#a69a87] mt-0.5">
+                    {isId ? 'Dasar' : 'Base'} +{(safeBaseCoins ?? Math.max(0, safeCoinsEarned - safeBetPot)).toLocaleString()}
+                    {safeBetPot > 0 ? ` · ${isId ? 'Taruhan' : 'Pot'} +${safeBetPot.toLocaleString()}` : ''}
+                  </div>
+                )}
             </div>
             <div className="p-3 rounded-xl neu-inset">
               <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">

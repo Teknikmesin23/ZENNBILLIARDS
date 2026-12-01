@@ -22,6 +22,7 @@ import {
 import type { GameVariant, MatchFormat, UserProfile } from '../game/types.ts';
 import { audioEngine } from '../services/audio.ts';
 import {
+  fetchMyWalletCoinsViaSupabase,
   isSupabaseConfigured,
   isSupabaseSessionActive,
 } from '../services/supabase.ts';
@@ -100,6 +101,7 @@ interface PrivateRoomModalProps {
   inviteTarget?: { uid: string; username: string } | null;
   error: string | null;
   onTokenRefreshed?: (freshToken: string, updatedProfile?: UserProfile) => void;
+  onWalletCoinsSync?: (coins: number) => void;
   onRoomChange: (room: RoomStateView | null) => void;
   onMatchStarted: (match: OnlineMatchInit) => void;
   onError: (msg: string | null) => void;
@@ -138,6 +140,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
   autoJoin = false,
   inviteTarget = null,
   error,
+  onWalletCoinsSync,
   onRoomChange,
   onMatchStarted,
   onError,
@@ -331,6 +334,11 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
           if (startingMatchLockRef.current) return;
           startingMatchLockRef.current = true;
           try {
+            if (sharedInit.entryFee > 0 && isSupabaseSessionActive()) {
+              void fetchMyWalletCoinsViaSupabase(currentProfile.uid).then((c) => {
+                if (typeof c === 'number') onWalletCoinsSync?.(c);
+              });
+            }
             const seatIdx = [
               sharedInit.playerA?.uid,
               sharedInit.playerB?.uid,
@@ -399,7 +407,10 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
     if (room) {
       try {
         if (isSupabaseSessionActive()) {
-          await leaveSupabaseRoom(room.roomId || room.roomCode).catch(() => {});
+          const leftRes = await leaveSupabaseRoom(room.roomId || room.roomCode).catch(() => ({ ok: false }));
+          if ('coins' in leftRes && typeof leftRes.coins === 'number') {
+            onWalletCoinsSync?.(leftRes.coins);
+          }
         }
       } finally {
         onRoomChange(null);
@@ -431,6 +442,13 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
         fmt,
         room.roomId,
       );
+      if (typeof created.walletCoins === 'number') {
+        onWalletCoinsSync?.(created.walletCoins);
+      } else if (room.entryFee > 0 && isSupabaseSessionActive()) {
+        void fetchMyWalletCoinsViaSupabase(currentProfile.uid).then((c) => {
+          if (typeof c === 'number') onWalletCoinsSync?.(c);
+        });
+      }
       onMatchStarted({
         matchId: created.matchId,
         roomId: room.roomId,

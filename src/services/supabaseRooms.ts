@@ -87,6 +87,11 @@ export interface SupabaseAimState {
   spinX: number;
   spinY: number;
   power: number;
+  turnNumber?: number;
+  aimingStatus?: 'aiming' | 'placing' | 'pulling' | 'idle';
+  cueBallPos?: { x: number; y: number };
+  cueId?: string;
+  strikeSeq?: number;
   targetBallId?: number;
   aiReasonEn?: string;
   aiReasonId?: string;
@@ -1066,10 +1071,14 @@ export function subscribeSupabaseRoom(
   };
 }
 
-export async function leaveSupabaseRoom(roomIdOrCode: string): Promise<void> {
-  if (!roomIdOrCode) return;
+export async function leaveSupabaseRoom(
+  roomIdOrCode: string,
+): Promise<{ ok: boolean; refunded?: number; coins?: number }> {
+  if (!roomIdOrCode) return { ok: true };
   const user = await getCurrentSupabaseUser();
   let roomId = roomIdOrCode;
+  let refunded: number | undefined;
+  let coins: number | undefined;
 
   if (supabase && !/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(roomIdOrCode)) {
     const { data } = await supabase
@@ -1085,13 +1094,17 @@ export async function leaveSupabaseRoom(roomIdOrCode: string): Promise<void> {
     startedRoomMatchMemory.delete(roomId);
     if (supabase) {
       try {
-        const { error: rpcErr } = await supabase.rpc('leave_game_room', { p_room_id: roomId });
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('leave_game_room', { p_room_id: roomId });
         if (rpcErr) {
           await supabase
             .from('game_room_players')
             .delete()
             .eq('room_id', roomId)
             .eq('user_id', user.id);
+        } else if (rpcData && typeof rpcData === 'object') {
+          const rec = rpcData as Record<string, unknown>;
+          if (typeof rec.refunded === 'number') refunded = Math.max(0, Math.floor(rec.refunded));
+          if (typeof rec.coins === 'number') coins = Math.max(0, Math.floor(rec.coins));
         }
       } catch {
         // Non-fatal fallback
@@ -1102,6 +1115,31 @@ export async function leaveSupabaseRoom(roomIdOrCode: string): Promise<void> {
       roomId,
       timestamp: Date.now(),
     });
+  }
+
+  return { ok: true, refunded, coins };
+}
+
+export async function cancelEscrowedMatchViaSupabase(
+  matchId: string,
+): Promise<{ ok: boolean; refunded?: number; coins?: number }> {
+  if (!supabase || !matchId || !isSupabaseSessionActive()) return { ok: false };
+  try {
+    const { data, error } = await supabase.rpc('cancel_escrowed_match', {
+      p_match_id: matchId,
+    });
+    if (error || !data || typeof data !== 'object') {
+      return { ok: false };
+    }
+    const rec = data as Record<string, unknown>;
+    if (rec.ok !== true) return { ok: false };
+    return {
+      ok: true,
+      refunded: typeof rec.refunded === 'number' ? Math.max(0, Math.floor(rec.refunded)) : undefined,
+      coins: typeof rec.coins === 'number' ? Math.max(0, Math.floor(rec.coins)) : undefined,
+    };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -1218,6 +1256,7 @@ export async function startSupabaseMatch(
     playerBInfo: SupabaseParticipant;
     playerA2Info?: SupabaseParticipant;
     playerB2Info?: SupabaseParticipant;
+    walletCoins?: number;
   }
 > {
   if (!supabase) throw new Error('Supabase is not configured.');
@@ -1292,6 +1331,9 @@ export async function startSupabaseMatch(
     throw new Error(String(rpcPayload.error || 'Match could not be started on the server.'));
   }
 
+  const resolvedWalletCoins =
+    typeof rpcPayload.coins === 'number' ? Math.max(0, Math.floor(rpcPayload.coins)) : undefined;
+
   // Idempotent return if room match was already started (e.g. double click or reconnect)
   const resolvedMatchId =
     typeof rpcPayload.match_id === 'string' && rpcPayload.match_id ? rpcPayload.match_id : matchId;
@@ -1305,7 +1347,7 @@ export async function startSupabaseMatch(
         'match:started',
         existingInit as unknown as Record<string, unknown>,
       );
-      return existingLoaded;
+      return { ...existingLoaded, ...(resolvedWalletCoins !== undefined ? { walletCoins: resolvedWalletCoins } : {}) };
     }
   }
 
@@ -1351,7 +1393,7 @@ export async function startSupabaseMatch(
     sharedMatchInit as unknown as Record<string, unknown>,
   );
 
-  return hydrated;
+  return { ...hydrated, ...(resolvedWalletCoins !== undefined ? { walletCoins: resolvedWalletCoins } : {}) };
 }
 
 function normalizeOnlineGameMode(raw: unknown): OnlineGameMode {
@@ -1544,6 +1586,20 @@ export function subscribeSupabaseMatch(
 
   const mergeAndEmit = (patch: Partial<SupabaseMatchDoc>) => {
     if (disposed || !latestDoc) return;
+    const incomingSeq = typeof patch.seq === 'number' ? patch.seq : undefined;
+    const isTerminalUpgrade =
+      (patch.status === 'completed' && latestDoc.status !== 'completed') ||
+      (Boolean(patch.winnerId) && patch.winnerId !== latestDoc.winnerId);
+    if (incomingSeq !== undefined && incomingSeq < latestDoc.seq && !isTerminalUpgrade) {
+      return;
+    }
+    if (
+      patch.aimState &&
+      latestDoc.aimState &&
+      patch.aimState.timestamp < latestDoc.aimState.timestamp
+    ) {
+      return;
+    }
     const next: SupabaseMatchDoc = { ...latestDoc, ...patch };
     latestDoc = next;
     matchDocMemoryCache.set(matchId, next);
@@ -1737,6 +1793,11 @@ export async function fetchAuthoritativeMatchOutcome(
   return matchDocMemoryCache.get(matchId) ?? null;
 }
 
+export function clearSupabaseMatchCache(matchId: string): void {
+  if (!matchId) return;
+  matchDocMemoryCache.delete(matchId);
+}
+
 export async function pushSupabaseMatchAction(
   matchId: string,
   payload: Partial<
@@ -1786,9 +1847,11 @@ export async function pushSupabaseMatchAction(
       dbPersisted = false;
     }
   } else {
-    void Promise.resolve(
-      supabase.from('game_match_states').update(dbPatch).eq('match_id', matchId),
-    ).catch(() => undefined);
+    let q = supabase.from('game_match_states').update(dbPatch).eq('match_id', matchId);
+    if (typeof payload.seq === 'number' && payload.seq > 1) {
+      q = q.lt('seq', Math.floor(payload.seq));
+    }
+    void Promise.resolve(q).catch(() => undefined);
   }
 
   const broadcastPayload = canonicalDoc
@@ -1899,6 +1962,37 @@ export async function respondSupabaseRematch(
     rematchNextMatchId: undefined,
   };
 
+  let persistedViaRpc = false;
+  let rpcMissing = false;
+  try {
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('create_private_rematch', {
+      p_prev_match_id: currentMatch.matchId,
+      p_next_match_id: nextMatchId,
+      p_balls: nextBalls,
+      p_rules: nextRules,
+    });
+    if (rpcErr) {
+      const info = extractSupabaseErrorInfo(rpcErr);
+      const lower = `${info.code} ${info.message}`.toLowerCase();
+      rpcMissing = info.code === '42883' || info.code === 'PGRST202' || lower.includes('could not find the function');
+    } else if (rpcData && typeof rpcData === 'object') {
+      const rec = rpcData as Record<string, unknown>;
+      if (rec.ok === false) {
+        if (chan) {
+          await chan.send({
+            type: 'broadcast',
+            event: 'rematch_response',
+            payload: { rematchStatus: 'declined' },
+          });
+        }
+        return null;
+      }
+      persistedViaRpc = true;
+    }
+  } catch {
+    persistedViaRpc = false;
+  }
+
   matchDocMemoryCache.set(nextMatchId, nextDoc);
 
   if (chan) {
@@ -1913,29 +2007,31 @@ export async function respondSupabaseRematch(
     });
   }
 
-  void Promise.resolve(
-    supabase.from('game_match_states').upsert(
-      {
-        match_id: nextMatchId,
-        room_id: currentMatch.roomId || null,
-        player_a: currentMatch.playerA,
-        player_b: currentMatch.playerB,
-        player_a2: currentMatch.playerA2 || null,
-        player_b2: currentMatch.playerB2 || null,
-        participants: currentMatch.participants || [currentMatch.playerA, currentMatch.playerB],
-        ball_mode: toDbBallMode(gameVariant),
-        team_format: matchFormat,
-        stake: currentMatch.entryFee || 0,
-        current_turn: 'A',
-        status: 'active',
-        seq: 1,
-        balls: nextBalls,
-        rules: nextRules,
-        last_action: nextDoc.lastAction,
-      },
-      { onConflict: 'match_id' },
-    ),
-  ).catch(() => undefined);
+  if (!persistedViaRpc && rpcMissing) {
+    void Promise.resolve(
+      supabase.from('game_match_states').upsert(
+        {
+          match_id: nextMatchId,
+          room_id: currentMatch.roomId || null,
+          player_a: currentMatch.playerA,
+          player_b: currentMatch.playerB,
+          player_a2: currentMatch.playerA2 || null,
+          player_b2: currentMatch.playerB2 || null,
+          participants: currentMatch.participants || [currentMatch.playerA, currentMatch.playerB],
+          ball_mode: toDbBallMode(gameVariant),
+          team_format: matchFormat,
+          stake: currentMatch.entryFee || 0,
+          current_turn: 'A',
+          status: 'active',
+          seq: 1,
+          balls: nextBalls,
+          rules: nextRules,
+          last_action: nextDoc.lastAction,
+        },
+        { onConflict: 'match_id' },
+      ),
+    ).catch(() => undefined);
+  }
 
   return nextMatchId;
 }

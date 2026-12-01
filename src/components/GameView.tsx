@@ -26,6 +26,7 @@ import {
   BALL_COLORS,
   BILLIARD_EMOTES,
   getCueStats,
+  getEffectiveCueStats,
   getVenueMeta,
   PHYSICS_PARAMS,
   QUICK_CHAT_PAIRS,
@@ -43,6 +44,7 @@ import {
   applyCueShot,
   areBallsMoving,
   findSafeCueBallSpot,
+  isValidCueBallPlacement,
   stepPhysicsFrame,
 } from '../game/physics.ts';
 import {
@@ -77,6 +79,7 @@ import {
 import {
   canSettleRankedMatchRp,
   createRefereeActionId,
+  extractShotInputFromRefereeAction,
   formatRankedRefereeErrorMessage,
   isSequenceConflictCode,
   type RankedRefereeNormalizedState,
@@ -90,6 +93,8 @@ import {
 } from '../services/supabase.ts';
 import {
   buildShotAction,
+  cancelEscrowedMatchViaSupabase,
+  clearSupabaseMatchCache,
   fetchAuthoritativeMatchOutcome,
   loadSupabaseMatch,
   pushSupabaseAimState,
@@ -149,7 +154,14 @@ interface GameViewProps {
     opponent: OnlineParticipantMeta;
     shots: number;
     durationSec: number;
-  }) => Promise<{ xpEarned: number; coinsEarned: number; ratingDelta: number }>;
+    sessionId?: string;
+  }) => Promise<{
+    xpEarned: number;
+    coinsEarned: number;
+    baseCoinsEarned?: number;
+    betCoinsWon?: number;
+    ratingDelta: number;
+  }>;
   onUpdateSettings: (next: UserSettings) => void;
   onOnlineMatchUpdate?: (nextMatch: OnlineMatchInit) => void;
   onProfileUpdate: (next: UserProfile) => void;
@@ -316,6 +328,20 @@ export const GameView: React.FC<GameViewProps> = ({
     cushionHitCount: 0,
   });
 
+  const [opponentAim, setOpponentAim] = useState<{
+    angle: number;
+    power: number;
+    spinX: number;
+    spinY: number;
+    strikeSeq: number;
+  }>({
+    angle: 0,
+    power: 0,
+    spinX: 0,
+    spinY: 0,
+    strikeSeq: 0,
+  });
+
   const activeMatchIdRef = useRef<string | null>(onlineMatch?.matchId || null);
   const realtimeSeqRef = useRef<number>(onlineMatch?.seq || 1);
   const localPublishedSeqsRef = useRef<Set<number>>(new Set());
@@ -332,6 +358,16 @@ export const GameView: React.FC<GameViewProps> = ({
   const rankedActionInFlightRef = useRef<boolean>(false);
   const rankedBotLoopActiveRef = useRef<boolean>(false);
   const rankedServerVerifiedRef = useRef<boolean>(Boolean(onlineMatch?.serverVerified));
+  const lastAnimatedRefereeSeqRef = useRef<number>(onlineMatch?.seq || 1);
+  const pendingRankedOutcomeRef = useRef<{
+    res: RankedRefereeNormalizedState;
+    deadlineMs: number;
+  } | null>(null);
+  const pendingRealtimeResolutionRef = useRef<{
+    docData: SupabaseMatchDoc;
+    turnDeadlineAt: number;
+    deadlineMs: number;
+  } | null>(null);
 
   const enqueueRealtimeWrite = useCallback((task: () => Promise<unknown>) => {
     realtimeWriteQueueRef.current = realtimeWriteQueueRef.current.then(
@@ -348,11 +384,15 @@ export const GameView: React.FC<GameViewProps> = ({
     if (onlineMatch) {
       activeMatchIdRef.current = onlineMatch.matchId;
       realtimeSeqRef.current = onlineMatch.seq || 1;
+      lastAnimatedRefereeSeqRef.current = onlineMatch.seq || 1;
+      pendingRankedOutcomeRef.current = null;
+      pendingRealtimeResolutionRef.current = null;
       realtimeAimTsRef.current = 0;
       realtimeMatchStartMsRef.current = Date.now();
       realtimeSettledRef.current = settledMatchIdsRef.current.has(onlineMatch.matchId);
       realtimeMatchDocRef.current = null;
       turnTimeoutDispatchedRef.current = null;
+      setOpponentAim({ angle: 0, power: 0, spinX: 0, spinY: 0, strikeSeq: 0 });
       if (typeof onlineMatch.serverNow === 'number') {
         serverClockOffsetRef.current = onlineMatch.serverNow - Date.now();
       } else {
@@ -511,7 +551,15 @@ export const GameView: React.FC<GameViewProps> = ({
       const oppRating = oppMeta.rating;
       const myShots = viewerSlot === 'A' ? shotCountA : shotCountB;
       const delta = calculateEloDelta(curProfile.rating, oppRating, won);
-      const rew = computeMatchRewards(won, onlineMatch.entryFee, myShots);
+      const rew = computeMatchRewards(
+        won,
+        onlineMatch.entryFee,
+        myShots,
+        onlineMatch.gameMode,
+        Boolean(oppMeta.isBot),
+        curProfile.rankPoints ?? 0,
+        localFormat,
+      );
       const prog = applyXpProgress(curProfile.level, curProfile.xp, rew.xpEarned);
 
       if (!soundPlayedMatchIdsRef.current.has(onlineMatch.matchId)) {
@@ -562,6 +610,8 @@ export const GameView: React.FC<GameViewProps> = ({
         ...(onlineMatch.playerB2 ? { playerB2: onlineMatch.playerB2 } : {}),
         xpEarned: prev?.xpEarned ?? (isRankedOnline ? 0 : rew.xpEarned),
         coinsEarned: prev?.coinsEarned ?? (isRankedOnline ? 0 : rew.coinsEarned),
+        baseCoinsEarned: prev?.baseCoinsEarned ?? (isRankedOnline ? 0 : rew.baseCoinsEarned),
+        betCoinsWon: prev?.betCoinsWon ?? (isRankedOnline ? 0 : rew.betPotWon),
         ratingDelta: prev?.ratingDelta ?? (isRankedOnline ? 0 : delta),
         rematchRequestedByOpponent: prev?.rematchRequestedByOpponent ?? false,
         rematchRequestedByYou: prev?.rematchRequestedByYou ?? false,
@@ -572,7 +622,7 @@ export const GameView: React.FC<GameViewProps> = ({
       realtimeSettledRef.current = true;
       settledMatchIdsRef.current.add(onlineMatch.matchId);
 
-      if (!isRankedOnline) {
+      if (!isRankedOnline && !isSupabaseSessionActive()) {
         const optimisticProfile: UserProfile = {
           ...curProfile,
           level: prog.level,
@@ -594,7 +644,11 @@ export const GameView: React.FC<GameViewProps> = ({
       }
 
       if (isSupabaseSessionActive()) {
-        if (onlineMatch.gameMode === 'online_ranked' || onlineMatch.gameMode === 'quick_match') {
+        if (
+          onlineMatch.gameMode === 'online_ranked' ||
+          onlineMatch.gameMode === 'quick_match' ||
+          onlineMatch.gameMode === 'private_room'
+        ) {
           const attemptOnlineSettle = async (attempt = 0): Promise<void> => {
             const settled = await settleOnlineMatchViaSupabase({
               matchId: onlineMatch.matchId,
@@ -606,10 +660,11 @@ export const GameView: React.FC<GameViewProps> = ({
             });
             if (!settled.ok) {
               if (
-                attempt < 3 &&
-                settled.error?.toLowerCase().includes('not completed yet')
+                attempt < 4 &&
+                (settled.error?.toLowerCase().includes('not completed yet') ||
+                  settled.error?.toLowerCase().includes('belum selesai'))
               ) {
-                await new Promise((r) => window.setTimeout(r, 550));
+                await new Promise((r) => window.setTimeout(r, 600));
                 return attemptOnlineSettle(attempt + 1);
               }
               if (isRankedOnline) {
@@ -622,6 +677,8 @@ export const GameView: React.FC<GameViewProps> = ({
                         rankedSettlementNote: settled.error,
                         rankDelta: 0,
                         coinsEarned: 0,
+                        baseCoinsEarned: 0,
+                        betCoinsWon: 0,
                         xpEarned: 0,
                         ratingDelta: 0,
                       }
@@ -651,24 +708,22 @@ export const GameView: React.FC<GameViewProps> = ({
               : undefined;
             onProfileUpdateRef.current({
               ...latest,
-              ...(isRankedOnline
-                ? {
-                    level: prog.level,
-                    xp: prog.xp,
-                    wins: latest.wins + (won ? 1 : 0),
-                    losses: latest.losses + (won ? 0 : 1),
-                    matches: latest.matches + 1,
-                    stats: applyCompletedMatchToStats(latest.stats, {
-                      variant: activeVariant,
-                      isRanked: true,
-                      isBotOpponent: Boolean(oppMeta.isBot),
-                      won,
-                    }),
-                  }
-                : {}),
+              level: prog.level,
+              xp: prog.xp,
+              wins: latest.wins + (won ? 1 : 0),
+              losses: latest.losses + (won ? 0 : 1),
+              matches: latest.matches + 1,
+              rating: isRankedOnline ? latest.rating : Math.max(100, latest.rating + delta),
+              stats: applyCompletedMatchToStats(latest.stats, {
+                variant: activeVariant,
+                isRanked: isRankedOnline,
+                isBotOpponent: Boolean(oppMeta.isBot),
+                won,
+              }),
               coins: nextCoins,
               rankPoints: nextRankPts,
               highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
+              updatedAt: new Date().toISOString(),
             });
             setResultSummary((prev) =>
               prev
@@ -680,8 +735,17 @@ export const GameView: React.FC<GameViewProps> = ({
                     rankDelta: rpDelta,
                     newRankPoints: nextRankPts,
                     rpReason,
+                    xpEarned: rew.xpEarned,
+                    baseCoinsEarned:
+                      typeof settled.baseCoinsDelta === 'number'
+                        ? settled.baseCoinsDelta
+                        : prev.baseCoinsEarned ?? rew.baseCoinsEarned,
+                    betCoinsWon:
+                      typeof settled.betPotWon === 'number'
+                        ? settled.betPotWon
+                        : prev.betCoinsWon ?? rew.betPotWon,
                     coinsEarned:
-                      typeof settled.coinsDelta === 'number' && settled.coinsDelta > 0
+                      typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
                         ? settled.coinsDelta
                         : prev.coinsEarned,
                   }
@@ -709,8 +773,28 @@ export const GameView: React.FC<GameViewProps> = ({
             gameVariant: activeVariant,
           })
             .then((settled) => {
-              if (settled.ok && settled.profile) {
-                onProfileUpdateRef.current(settled.profile);
+              if (settled.ok) {
+                if (settled.profile) {
+                  onProfileUpdateRef.current(settled.profile);
+                }
+                setResultSummary((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        xpEarned: settled.xpEarned ?? prev.xpEarned,
+                        baseCoinsEarned:
+                          typeof settled.baseCoinsEarned === 'number'
+                            ? settled.baseCoinsEarned
+                            : prev.baseCoinsEarned,
+                        betCoinsWon:
+                          typeof settled.betCoinsWon === 'number'
+                            ? settled.betCoinsWon
+                            : prev.betCoinsWon,
+                        coinsEarned:
+                          typeof settled.coinsEarned === 'number' ? settled.coinsEarned : prev.coinsEarned,
+                      }
+                    : prev,
+                );
               }
             })
             .catch(() => {});
@@ -771,7 +855,15 @@ export const GameView: React.FC<GameViewProps> = ({
         else audioEngine.playDefeat();
       }
 
-      const rew = computeMatchRewards(won, onlineMatch.entryFee, myShots);
+      const rew = computeMatchRewards(
+        won,
+        onlineMatch.entryFee,
+        myShots,
+        'online_ranked',
+        Boolean(oppMeta.isBot),
+        rpBefore,
+        '1v1',
+      );
       const prog = applyXpProgress(curProfile.level, curProfile.xp, rew.xpEarned);
 
       setResultSummary((prev) => ({
@@ -825,6 +917,8 @@ export const GameView: React.FC<GameViewProps> = ({
         },
         xpEarned: prev?.xpEarned ?? (rpEligible ? rew.xpEarned : 0),
         coinsEarned: prev?.coinsEarned ?? 0,
+        baseCoinsEarned: prev?.baseCoinsEarned ?? 0,
+        betCoinsWon: prev?.betCoinsWon ?? 0,
         ratingDelta: 0,
         rematchRequestedByOpponent: false,
         rematchRequestedByYou: false,
@@ -849,8 +943,8 @@ export const GameView: React.FC<GameViewProps> = ({
           isBot: Boolean(oppMeta.isBot),
         });
         if (!settled.ok) {
-          if (attempt < 3 && settled.error?.toLowerCase().includes('not completed yet')) {
-            await new Promise((r) => window.setTimeout(r, 550));
+          if (attempt < 4 && settled.error?.toLowerCase().includes('not completed yet')) {
+            await new Promise((r) => window.setTimeout(r, 600));
             return attemptRankedSettle(attempt + 1);
           }
           setResultSummary((prev) =>
@@ -864,6 +958,8 @@ export const GameView: React.FC<GameViewProps> = ({
                   rpBefore,
                   newRankPoints: rpBefore,
                   coinsEarned: 0,
+                  baseCoinsEarned: 0,
+                  betCoinsWon: 0,
                 }
               : prev,
           );
@@ -902,6 +998,7 @@ export const GameView: React.FC<GameViewProps> = ({
           coins: nextCoins,
           rankPoints: nextRankPts,
           highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
+          updatedAt: new Date().toISOString(),
         });
 
         setResultSummary((prev) =>
@@ -915,8 +1012,14 @@ export const GameView: React.FC<GameViewProps> = ({
                 newRankPoints: nextRankPts,
                 rpReason,
                 xpEarned: rew.xpEarned,
+                baseCoinsEarned:
+                  typeof settled.baseCoinsDelta === 'number'
+                    ? settled.baseCoinsDelta
+                    : rew.baseCoinsEarned,
+                betCoinsWon:
+                  typeof settled.betPotWon === 'number' ? settled.betPotWon : rew.betPotWon,
                 coinsEarned:
-                  typeof settled.coinsDelta === 'number' && settled.coinsDelta > 0
+                  typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
                     ? settled.coinsDelta
                     : prev.coinsEarned,
               }
@@ -940,10 +1043,11 @@ export const GameView: React.FC<GameViewProps> = ({
     [onlineMatch, activeVariant, yourSlot],
   );
 
-  const adoptRefereeState = useCallback(
+  const commitRefereeOutcomeImmediately = useCallback(
     (res: RankedRefereeNormalizedState) => {
       if (res.seq > 0) {
         realtimeSeqRef.current = res.seq;
+        lastAnimatedRefereeSeqRef.current = Math.max(lastAnimatedRefereeSeqRef.current, res.seq);
       }
       if (typeof res.serverNow === 'number') {
         serverClockOffsetRef.current = res.serverNow - Date.now();
@@ -958,11 +1062,13 @@ export const GameView: React.FC<GameViewProps> = ({
       if (res.rules) {
         setRules({ ...res.rules });
       }
+      pendingRankedOutcomeRef.current = null;
       setSimulating(false);
       setPower(0);
       setSpinX(0);
       setSpinY(0);
       setAiPreview(null);
+      setOpponentAim((prev) => ({ ...prev, power: 0 }));
       turnTimeoutDispatchedRef.current = null;
       if (res.turnDeadlineAt !== null) {
         setTurnDeadlineAt(res.turnDeadlineAt);
@@ -976,6 +1082,94 @@ export const GameView: React.FC<GameViewProps> = ({
     [finalizeRankedMatchFromReferee, syncPocketedSnapshot],
   );
 
+  const adoptRefereeState = useCallback(
+    (res: RankedRefereeNormalizedState) => {
+      if (res.seq > 0) {
+        realtimeSeqRef.current = res.seq;
+      }
+      if (typeof res.serverNow === 'number') {
+        serverClockOffsetRef.current = res.serverNow - Date.now();
+      }
+      if (res.serverVerified) {
+        rankedServerVerifiedRef.current = true;
+      }
+
+      const lastActionKind = String(res.lastAction?.action || res.lastAction?.type || '').toLowerCase();
+      const shotToReplay =
+        res.seq > lastAnimatedRefereeSeqRef.current &&
+        (lastActionKind === 'shot' || lastActionKind === 'bot_step')
+          ? extractShotInputFromRefereeAction(res.lastAction)
+          : null;
+
+      if (shotToReplay && ballsRef.current.length > 0 && res.balls && res.balls.length > 0) {
+        // Flush any earlier pending replay snapshot cleanly before launching next shot
+        if (pendingRankedOutcomeRef.current?.res.balls) {
+          ballsRef.current = pendingRankedOutcomeRef.current.res.balls.map((b) => ({ ...b }));
+        }
+        lastAnimatedRefereeSeqRef.current = res.seq;
+
+        const cue = ballsRef.current.find((b) => b.id === 0);
+        if (cue) {
+          if (shotToReplay.cueBallPos) {
+            cue.x = shotToReplay.cueBallPos.x;
+            cue.y = shotToReplay.cueBallPos.y;
+          } else if (cue.pocketed) {
+            const safe = findSafeCueBallSpot(ballsRef.current, rulesRef.current.headstringOnly);
+            cue.x = safe.x;
+            cue.y = safe.y;
+          }
+          cue.pocketed = false;
+          cue.pocketAnimProgress = 0;
+          pendingEventsRef.current.push({
+            type: 'cue',
+            intensity: shotToReplay.power,
+            x: cue.x,
+            y: cue.y,
+          });
+        }
+
+        strikeFlashRef.current = 1;
+        setOpponentAim((prev) => ({
+          ...prev,
+          angle: shotToReplay.angle,
+          power: 0,
+          strikeSeq: prev.strikeSeq + 1,
+        }));
+        audioEngine.playCueHit(shotToReplay.power);
+        triggerHaptic(
+          settingsRef.current.vibrationEnabled,
+          Math.round(10 + shotToReplay.power * 25),
+        );
+        applyCueShot(
+          ballsRef.current,
+          shotToReplay,
+          rulesRef.current.headstringOnly,
+          getEffectiveCueStats(profileRef.current.equippedCue, true),
+          true,
+        );
+        localTelemetryRef.current = {
+          firstContactBallId: null,
+          pocketedBallIds: [],
+          railContactAfterFirstHit: false,
+          cushionHitCount: 0,
+        };
+        pendingRankedOutcomeRef.current = {
+          res,
+          deadlineMs: Date.now() + 3600,
+        };
+        setPower(0);
+        setSpinX(0);
+        setSpinY(0);
+        setAiPreview(null);
+        setSimulating(true);
+        return;
+      }
+
+      commitRefereeOutcomeImmediately(res);
+    },
+    [commitRefereeOutcomeImmediately],
+  );
+
   const runRankedBotLoop = useCallback(
     async (matchId: string) => {
       if (rankedBotLoopActiveRef.current || !onlineMatch || onlineMatch.gameMode !== 'online_ranked') {
@@ -986,6 +1180,12 @@ export const GameView: React.FC<GameViewProps> = ({
         let shouldContinue = true;
         let stepCount = 0;
         while (shouldContinue && stepCount < 25 && activeMatchIdRef.current === matchId) {
+          // Wait for previous local shot replay to finish rolling cleanly before triggering next bot shot
+          let waitTries = 0;
+          while (pendingRankedOutcomeRef.current !== null && waitTries < 36 && activeMatchIdRef.current === matchId) {
+            waitTries += 1;
+            await new Promise((resolve) => setTimeout(resolve, 120));
+          }
           stepCount += 1;
           await new Promise((resolve) => setTimeout(resolve, 680));
           if (activeMatchIdRef.current !== matchId) break;
@@ -1011,7 +1211,6 @@ export const GameView: React.FC<GameViewProps> = ({
             break;
           }
 
-          audioEngine.playCueHit(0.65);
           adoptRefereeState(res);
           shouldContinue = Boolean(res.botNext && res.status !== 'completed');
         }
@@ -1038,7 +1237,7 @@ export const GameView: React.FC<GameViewProps> = ({
           );
           return;
         }
-        adoptRefereeState(res);
+        commitRefereeOutcomeImmediately(res);
         if (res.botNext && res.status !== 'completed') {
           void runRankedBotLoop(onlineMatch.matchId);
         }
@@ -1049,7 +1248,7 @@ export const GameView: React.FC<GameViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isOnlineRanked, onlineMatch?.matchId, adoptRefereeState, runRankedBotLoop]);
+  }, [isOnlineRanked, onlineMatch?.matchId, commitRefereeOutcomeImmediately, runRankedBotLoop]);
 
   // Listen to Supabase Realtime match updates during cross-device bridged matches
   useEffect(() => {
@@ -1058,12 +1257,40 @@ export const GameView: React.FC<GameViewProps> = ({
     const unsub = subscribeSupabaseMatch(onlineMatch.matchId, (docData) => {
       realtimeMatchDocRef.current = docData;
       const aim = docData.aimState;
-      if (aim && aim.timestamp > realtimeAimTsRef.current && aim.actorSlot !== yourSlot) {
+      const isRemoteAim =
+        aim &&
+        aim.timestamp > realtimeAimTsRef.current &&
+        (is2v2
+          ? aim.actorSlot !== yourSlot ||
+            (rulesRef.current.activeSeatIndex ?? (yourSlot === 'A' ? 0 : 1)) !== yourSeatIndex
+          : aim.actorSlot !== yourSlot);
+
+      if (aim && isRemoteAim) {
         realtimeAimTsRef.current = aim.timestamp;
-        if (typeof aim.angle === 'number') updateAimAngleLocal(aim.angle);
-        if (typeof aim.spinX === 'number') setSpinX(aim.spinX);
-        if (typeof aim.spinY === 'number') setSpinY(aim.spinY);
-        if (typeof aim.power === 'number') setPower(aim.power);
+        setOpponentAim((prev) => ({
+          angle: typeof aim.angle === 'number' ? aim.angle : prev.angle,
+          power: typeof aim.power === 'number' ? aim.power : prev.power,
+          spinX: typeof aim.spinX === 'number' ? aim.spinX : prev.spinX,
+          spinY: typeof aim.spinY === 'number' ? aim.spinY : prev.spinY,
+          strikeSeq:
+            typeof aim.strikeSeq === 'number' && aim.strikeSeq > prev.strikeSeq
+              ? aim.strikeSeq
+              : prev.strikeSeq,
+        }));
+        if (
+          aim.cueBallPos &&
+          rulesRef.current.ballInHand &&
+          Number.isFinite(aim.cueBallPos.x) &&
+          Number.isFinite(aim.cueBallPos.y)
+        ) {
+          const cue = ballsRef.current.find((b) => b.id === 0);
+          if (cue) {
+            cue.x = aim.cueBallPos.x;
+            cue.y = aim.cueBallPos.y;
+            cue.pocketed = false;
+            cue.pocketAnimProgress = 0;
+          }
+        }
         if (typeof aim.aiReasonEn === 'string') {
           setAiPreview({
             showGuide: true,
@@ -1112,16 +1339,20 @@ export const GameView: React.FC<GameViewProps> = ({
         }
         return;
       }
+
       const action = docData.lastAction;
       if (action && action.seq > realtimeSeqRef.current) {
         realtimeSeqRef.current = action.seq;
         const isSelfAction = localPublishedSeqsRef.current.has(action.seq);
 
         if (action.type === 'aim' && !isSelfAction) {
-          if (typeof action.angle === 'number') updateAimAngleLocal(action.angle);
-          if (typeof action.spinX === 'number') setSpinX(action.spinX);
-          if (typeof action.spinY === 'number') setSpinY(action.spinY);
-          if (typeof action.power === 'number') setPower(action.power);
+          setOpponentAim((prev) => ({
+            ...prev,
+            angle: typeof action.angle === 'number' ? action.angle : prev.angle,
+            spinX: typeof action.spinX === 'number' ? action.spinX : prev.spinX,
+            spinY: typeof action.spinY === 'number' ? action.spinY : prev.spinY,
+            power: typeof action.power === 'number' ? action.power : prev.power,
+          }));
           if (typeof action.aiReasonEn === 'string') {
             setAiPreview({
               showGuide: true,
@@ -1154,6 +1385,12 @@ export const GameView: React.FC<GameViewProps> = ({
             pendingEventsRef.current.push({ type: 'cue', intensity: shot.power, x: cue.x, y: cue.y });
           }
           strikeFlashRef.current = 1;
+          setOpponentAim((prev) => ({
+            ...prev,
+            angle: shot.angle,
+            power: 0,
+            strikeSeq: prev.strikeSeq + 1,
+          }));
           audioEngine.playCueHit(shot.power);
           triggerHaptic(settingsRef.current.vibrationEnabled, Math.round(10 + shot.power * 25));
           const oppCue =
@@ -1170,24 +1407,35 @@ export const GameView: React.FC<GameViewProps> = ({
           setPower(0);
           setSimulating(true);
         } else if (action.type === 'turn_resolved' && !isSelfAction) {
-          ballsRef.current = docData.balls.map((b) => ({ ...b }));
-          setRules({ ...docData.rules });
-          setSimulating(false);
-          setSpinX(0);
-          setSpinY(0);
-          setAiPreview(null);
-          turnTimeoutDispatchedRef.current = null;
-          setTurnDeadlineAt(
-            docData.rules.turnDeadlineAt ?? action.turnDeadlineAt ?? Date.now() + TURN_DURATION_MS,
-          );
-          syncPocketedSnapshot();
+          const nextDeadline =
+            docData.rules.turnDeadlineAt ?? action.turnDeadlineAt ?? Date.now() + TURN_DURATION_MS;
+          if (simulatingRef.current) {
+            pendingRealtimeResolutionRef.current = {
+              docData,
+              turnDeadlineAt: nextDeadline,
+              deadlineMs: Date.now() + 3200,
+            };
+          } else {
+            ballsRef.current = docData.balls.map((b) => ({ ...b }));
+            setRules({ ...docData.rules });
+            setSimulating(false);
+            setSpinX(0);
+            setSpinY(0);
+            setAiPreview(null);
+            setOpponentAim((prev) => ({ ...prev, power: 0 }));
+            turnTimeoutDispatchedRef.current = null;
+            setTurnDeadlineAt(nextDeadline);
+            syncPocketedSnapshot();
+          }
         } else if (action.type === 'turn_timeout' && !isSelfAction) {
+          pendingRealtimeResolutionRef.current = null;
           setRules({ ...docData.rules });
           setSimulating(false);
           setPower(0);
           setSpinX(0);
           setSpinY(0);
           setAiPreview(null);
+          setOpponentAim((prev) => ({ ...prev, power: 0 }));
           turnTimeoutDispatchedRef.current = null;
           setTurnDeadlineAt(
             docData.rules.turnDeadlineAt ?? action.turnDeadlineAt ?? Date.now() + TURN_DURATION_MS,
@@ -1219,7 +1467,9 @@ export const GameView: React.FC<GameViewProps> = ({
       }
 
       if (docData.status === 'completed') {
-        applyAuthoritativeMatchDoc(docData);
+        if (!pendingRealtimeResolutionRef.current) {
+          applyAuthoritativeMatchDoc(docData);
+        }
 
         const myUid = profileRef.current.uid;
         if (docData.rematchStatus === 'pending' && docData.rematchRequesterUid && docData.rematchRequesterUid !== myUid) {
@@ -1278,13 +1528,15 @@ export const GameView: React.FC<GameViewProps> = ({
   }, [
     onlineMatch,
     isOnlineRanked,
+    is2v2,
     yourSlot,
+    yourSeatIndex,
     localFormat,
     activeVariant,
     syncPocketedSnapshot,
-    updateAimAngleLocal,
     applyAuthoritativeMatchDoc,
     adoptRefereeState,
+    commitRefereeOutcomeImmediately,
     runRankedBotLoop,
   ]);
 
@@ -1472,6 +1724,49 @@ export const GameView: React.FC<GameViewProps> = ({
     activeShooterIsBot: Boolean(activeShooterMeta?.isBot),
   };
 
+  const simulatingRef = useRef(simulating);
+  simulatingRef.current = simulating;
+
+  // Anti-freeze watchdog: if an online shot simulation ever stalls past 7.5s, recover cleanly
+  useEffect(() => {
+    if (!simulating || !isOnline || !onlineMatch?.matchId) return undefined;
+    const watchdog = window.setTimeout(() => {
+      if (!simulatingRef.current) return;
+      if (isOnlineRanked && pendingRankedOutcomeRef.current) {
+        commitRefereeOutcomeImmediately(pendingRankedOutcomeRef.current.res);
+        return;
+      }
+      if (pendingRealtimeResolutionRef.current) {
+        const pending = pendingRealtimeResolutionRef.current;
+        pendingRealtimeResolutionRef.current = null;
+        ballsRef.current = pending.docData.balls.map((b) => ({ ...b }));
+        setRules({ ...pending.docData.rules });
+        setTurnDeadlineAt(pending.turnDeadlineAt);
+        syncPocketedSnapshot();
+        setSimulating(false);
+        if (pending.docData.status === 'completed') {
+          applyAuthoritativeMatchDoc(pending.docData);
+        }
+        return;
+      }
+      for (const b of ballsRef.current) {
+        b.vx = 0;
+        b.vy = 0;
+        b.pocketAnimProgress = b.pocketed ? 1 : 0;
+      }
+      setSimulating(false);
+    }, 7500);
+    return () => window.clearTimeout(watchdog);
+  }, [
+    simulating,
+    isOnline,
+    isOnlineRanked,
+    onlineMatch?.matchId,
+    commitRefereeOutcomeImmediately,
+    syncPocketedSnapshot,
+    applyAuthoritativeMatchDoc,
+  ]);
+
   // Fixed-timestep Physics Simulation Loop when balls are moving
   useEffect(() => {
     if (!simulating) return;
@@ -1506,7 +1801,38 @@ export const GameView: React.FC<GameViewProps> = ({
         syncPocketedSnapshot();
       }
 
-      if (!areBallsMoving(ballsRef.current)) {
+      const settledLocally = !areBallsMoving(ballsRef.current);
+      const rankedDeadlineHit =
+        isOnlineRanked &&
+        pendingRankedOutcomeRef.current !== null &&
+        Date.now() >= pendingRankedOutcomeRef.current.deadlineMs;
+      const realtimeDeadlineHit =
+        pendingRealtimeResolutionRef.current !== null &&
+        Date.now() >= pendingRealtimeResolutionRef.current.deadlineMs;
+
+      if (settledLocally || rankedDeadlineHit || realtimeDeadlineHit) {
+        if (isOnlineRanked && pendingRankedOutcomeRef.current) {
+          commitRefereeOutcomeImmediately(pendingRankedOutcomeRef.current.res);
+          return;
+        }
+        if (pendingRealtimeResolutionRef.current) {
+          const pending = pendingRealtimeResolutionRef.current;
+          pendingRealtimeResolutionRef.current = null;
+          ballsRef.current = pending.docData.balls.map((b) => ({ ...b }));
+          setRules({ ...pending.docData.rules });
+          setSimulating(false);
+          setSpinX(0);
+          setSpinY(0);
+          setAiPreview(null);
+          setOpponentAim((prev) => ({ ...prev, power: 0 }));
+          turnTimeoutDispatchedRef.current = null;
+          setTurnDeadlineAt(pending.turnDeadlineAt);
+          syncPocketedSnapshot();
+          if (pending.docData.status === 'completed') {
+            applyAuthoritativeMatchDoc(pending.docData);
+          }
+          return;
+        }
         const curRules = rulesRef.current;
         const sm = seatsInfoRef.current;
         if (!isOnline || isOnlineBotMatch) {
@@ -1553,9 +1879,18 @@ export const GameView: React.FC<GameViewProps> = ({
             const wonMatch = nextRules.winner === yourSlot;
             const isPaidMode = Boolean(isOnline || isQuickMatchAi);
             const fee = isOnline ? onlineMatch?.entryFee || 0 : quickMatchFee;
+            const modeForReward = onlineMatch?.gameMode || (isQuickMatchAi ? 'quick_match' : 'practice');
             const fallbackRew = isPaidMode
-              ? computeMatchRewards(wonMatch, fee, nextRules.shotCountA)
-              : { coinsEarned: 0, xpEarned: 0 };
+              ? computeMatchRewards(
+                  wonMatch,
+                  fee,
+                  nextRules.shotCountA,
+                  modeForReward,
+                  Boolean(sm.pBInfo.isBot),
+                  profileRef.current.rankPoints ?? 0,
+                  localFormat,
+                )
+              : { coinsEarned: 0, baseCoinsEarned: 0, betPotWon: 0, xpEarned: 0 };
             const fallbackDelta = isPaidMode
               ? calculateEloDelta(profileRef.current.rating, sm.pBInfo.rating, wonMatch)
               : 0;
@@ -1601,6 +1936,8 @@ export const GameView: React.FC<GameViewProps> = ({
               ...(is2v2 && sm.pB2Info ? { playerB2: sm.pB2Info } : {}),
               xpEarned: isRankedBot ? 0 : fallbackRew.xpEarned,
               coinsEarned: isRankedBot ? 0 : fallbackRew.coinsEarned,
+              baseCoinsEarned: isRankedBot ? 0 : fallbackRew.baseCoinsEarned,
+              betCoinsWon: isRankedBot ? 0 : fallbackRew.betPotWon,
               ratingDelta: isRankedBot ? 0 : fallbackDelta,
               rematchRequestedByOpponent: false,
               rematchRequestedByYou: false,
@@ -1657,8 +1994,16 @@ export const GameView: React.FC<GameViewProps> = ({
                               rankedSettlementPaused: false,
                               rankDelta: settled.rankPointsDelta ?? 0,
                               newRankPoints: nextRankPts,
+                              baseCoinsEarned:
+                                typeof settled.baseCoinsDelta === 'number'
+                                  ? settled.baseCoinsDelta
+                                  : prev.baseCoinsEarned,
+                              betCoinsWon:
+                                typeof settled.betPotWon === 'number'
+                                  ? settled.betPotWon
+                                  : prev.betCoinsWon,
                               coinsEarned:
-                                typeof settled.coinsDelta === 'number' && settled.coinsDelta > 0
+                                typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
                                   ? settled.coinsDelta
                                   : prev.coinsEarned,
                             }
@@ -1685,6 +2030,7 @@ export const GameView: React.FC<GameViewProps> = ({
                         opponent: sm.pBInfo,
                         shots: nextRules.shotCountA,
                         durationSec: dur,
+                        sessionId: onlineMatch.matchId,
                       });
                     }
                   })
@@ -1705,6 +2051,7 @@ export const GameView: React.FC<GameViewProps> = ({
                     opponent: sm.pBInfo,
                     shots: nextRules.shotCountA,
                     durationSec: dur,
+                    sessionId: onlineMatch.matchId,
                   })
                   .then((settled) => {
                     setResultSummary((prev) =>
@@ -1712,6 +2059,8 @@ export const GameView: React.FC<GameViewProps> = ({
                         ? {
                             ...prev,
                             xpEarned: settled.xpEarned,
+                            baseCoinsEarned: settled.baseCoinsEarned ?? prev.baseCoinsEarned,
+                            betCoinsWon: settled.betCoinsWon ?? prev.betCoinsWon,
                             coinsEarned: settled.coinsEarned,
                             ratingDelta: settled.ratingDelta,
                           }
@@ -1729,6 +2078,7 @@ export const GameView: React.FC<GameViewProps> = ({
                   opponent: sm.pBInfo,
                   shots: nextRules.shotCountA,
                   durationSec: dur,
+                  sessionId: practiceConfig?.sessionId,
                 })
                 .then((settled) => {
                   setResultSummary((prev) =>
@@ -1736,6 +2086,8 @@ export const GameView: React.FC<GameViewProps> = ({
                       ? {
                           ...prev,
                           xpEarned: settled.xpEarned,
+                          baseCoinsEarned: settled.baseCoinsEarned ?? prev.baseCoinsEarned,
+                          betCoinsWon: settled.betCoinsWon ?? prev.betCoinsWon,
                           coinsEarned: settled.coinsEarned,
                           ratingDelta: settled.ratingDelta,
                         }
@@ -1942,7 +2294,19 @@ export const GameView: React.FC<GameViewProps> = ({
       const myShots = yourSlot === 'A' ? rules.shotCountA : rules.shotCountB;
       const isPaidMode = Boolean(isOnline || isQuickMatchAi);
       const fee = isOnline ? onlineMatch?.entryFee || 0 : quickMatchFee;
-      const rew = isPaidMode ? computeMatchRewards(won, fee, myShots) : { coinsEarned: 0, xpEarned: 0 };
+      const modeForReward = onlineMatch?.gameMode || (isQuickMatchAi ? 'quick_match' : 'practice');
+      const oppIsBot = yourSlot === 'A' ? Boolean(sm.pBInfo.isBot) : Boolean(sm.pAInfo.isBot);
+      const rew = isPaidMode
+        ? computeMatchRewards(
+            won,
+            fee,
+            myShots,
+            modeForReward,
+            oppIsBot,
+            profileRef.current.rankPoints ?? 0,
+            localFormat,
+          )
+        : { coinsEarned: 0, baseCoinsEarned: 0, betPotWon: 0, xpEarned: 0 };
       const oppRating = yourSlot === 'A' ? sm.pBInfo.rating : sm.pAInfo.rating;
       const delta = isPaidMode ? calculateEloDelta(profileRef.current.rating, oppRating, won) : 0;
       const resolvedWinnerId = winSlot === 'A' ? sm.pAInfo.uid : sm.pBInfo.uid;
@@ -1981,6 +2345,8 @@ export const GameView: React.FC<GameViewProps> = ({
         ...(is2v2 && sm.pB2Info ? { playerB2: sm.pB2Info } : {}),
         xpEarned: rew.xpEarned,
         coinsEarned: rew.coinsEarned,
+        baseCoinsEarned: rew.baseCoinsEarned,
+        betCoinsWon: rew.betPotWon,
         ratingDelta: delta,
         rematchRequestedByOpponent: false,
         rematchRequestedByYou: false,
@@ -2348,45 +2714,103 @@ export const GameView: React.FC<GameViewProps> = ({
     !isBotTurn &&
     (!isOnline || (is2v2 ? activeSeatIndex === yourSeatIndex : rules.currentTurn === yourSlot));
 
+  const emitRealtimeAim = useCallback(
+    (
+      overrides: {
+        angle?: number;
+        power?: number;
+        spinX?: number;
+        spinY?: number;
+        aimingStatus?: 'aiming' | 'placing' | 'pulling' | 'idle';
+        cueBallPos?: { x: number; y: number };
+        force?: boolean;
+      } = {},
+    ) => {
+      if (!isOnline || !onlineMatch?.matchId || !canShoot) return;
+      if (!onlineMatch.realtimeSync && !isOnlineRanked) return;
+      const now = Date.now();
+      if (!overrides.force && now - realtimeLastAimAtRef.current < 85) return;
+      realtimeLastAimAtRef.current = now;
+      void pushSupabaseAimState(onlineMatch.matchId, {
+        actorSlot: yourSlot,
+        angle: overrides.angle ?? aimAngleRef.current,
+        spinX: overrides.spinX ?? spinX,
+        spinY: overrides.spinY ?? spinY,
+        power: overrides.power ?? powerRef.current,
+        turnNumber: rulesRef.current.turnNumber,
+        aimingStatus: overrides.aimingStatus ?? 'aiming',
+        ...(overrides.cueBallPos ? { cueBallPos: overrides.cueBallPos } : {}),
+        cueId: activeCueId,
+        timestamp: now,
+      }).catch(() => {});
+    },
+    [isOnline, isOnlineRanked, onlineMatch, canShoot, yourSlot, spinX, spinY, activeCueId],
+  );
+
   const handleAimChange = useCallback(
     (nextAngle: number) => {
       updateAimAngleLocal(nextAngle);
-      if (isOnline && onlineMatch?.realtimeSync && canShoot) {
-        const now = Date.now();
-        if (now - realtimeLastAimAtRef.current < 120) return;
-        realtimeLastAimAtRef.current = now;
-        void pushSupabaseAimState(onlineMatch.matchId, {
-          actorSlot: yourSlot,
-          angle: nextAngle,
-          spinX,
-          spinY,
-          power,
-          timestamp: now,
-        }).catch(() => {});
-      }
+      emitRealtimeAim({ angle: nextAngle, aimingStatus: 'aiming' });
     },
-    [isOnline, onlineMatch, canShoot, yourSlot, spinX, spinY, power, updateAimAngleLocal],
+    [emitRealtimeAim, updateAimAngleLocal],
+  );
+
+  const handlePowerChangeWithSync = useCallback(
+    (nextPower: number) => {
+      setPower(nextPower);
+      emitRealtimeAim({
+        power: nextPower,
+        aimingStatus: nextPower > 0 ? 'pulling' : 'aiming',
+        force: nextPower === 0,
+      });
+    },
+    [emitRealtimeAim],
+  );
+
+  const handleSpinChangeWithSync = useCallback(
+    (nextSpinX: number, nextSpinY: number) => {
+      setSpinX(nextSpinX);
+      setSpinY(nextSpinY);
+      emitRealtimeAim({ spinX: nextSpinX, spinY: nextSpinY, aimingStatus: 'aiming', force: true });
+    },
+    [emitRealtimeAim],
+  );
+
+  const handleCueBallDrag = useCallback(
+    (x: number, y: number) => {
+      if (!canShoot || !rulesRef.current.ballInHand) return;
+      emitRealtimeAim({ aimingStatus: 'placing', cueBallPos: { x, y } });
+    },
+    [canShoot, emitRealtimeAim],
   );
 
   const handlePlaceCueBall = (x: number, y: number) => {
-    if (isOnlineRanked && canShoot && rules.ballInHand) {
-      const cue = ballsRef.current.find((b) => b.id === 0);
-      if (cue) {
-        cue.x = x;
-        cue.y = y;
-        cue.pocketed = false;
-        cue.pocketAnimProgress = 0;
-      }
+    const cue = ballsRef.current.find((b) => b.id === 0);
+    let safeX = x;
+    let safeY = y;
+    if (!isValidCueBallPlacement(ballsRef.current, safeX, safeY, rules.headstringOnly)) {
+      const safe = findSafeCueBallSpot(ballsRef.current, rules.headstringOnly);
+      safeX = safe.x;
+      safeY = safe.y;
+    }
+    if (cue) {
+      cue.x = safeX;
+      cue.y = safeY;
+      cue.vx = 0;
+      cue.vy = 0;
+      cue.pocketed = false;
+      cue.pocketAnimProgress = 0;
+      cue.pocketedInPocketId = null;
+    }
+
+    if (isOnline && canShoot && rules.ballInHand) {
+      emitRealtimeAim({ aimingStatus: 'placing', cueBallPos: { x: safeX, y: safeY }, force: true });
+    }
+
+    if (isOnlineRanked) {
       return;
     }
     if (isOnline && onlineMatch?.realtimeSync && canShoot && rules.ballInHand) {
-      const cue = ballsRef.current.find((b) => b.id === 0);
-      if (cue) {
-        cue.x = x;
-        cue.y = y;
-        cue.pocketed = false;
-        cue.pocketAnimProgress = 0;
-      }
       const nextSeq = realtimeSeqRef.current + 1;
       realtimeSeqRef.current = nextSeq;
       localPublishedSeqsRef.current.add(nextSeq);
@@ -2397,8 +2821,8 @@ export const GameView: React.FC<GameViewProps> = ({
             type: 'place_cue_ball',
             actorSlot: yourSlot,
             seq: nextSeq,
-            x,
-            y,
+            x: safeX,
+            y: safeY,
             timestamp: Date.now(),
           },
         }).catch(() => {}),
@@ -2411,6 +2835,21 @@ export const GameView: React.FC<GameViewProps> = ({
       if (!canShoot) return;
       const cue = ballsRef.current.find((b) => b.id === 0);
       if (!cue) return;
+
+      const curRules = rulesRef.current;
+      // Recover scratch/invalid Ball-in-Hand coordinate before dispatching either local or Ranked shot
+      if (cue.pocketed || curRules.ballInHand) {
+        if (cue.pocketed || !isValidCueBallPlacement(ballsRef.current, cue.x, cue.y, curRules.headstringOnly)) {
+          const safeSpot = findSafeCueBallSpot(ballsRef.current, curRules.headstringOnly);
+          cue.x = safeSpot.x;
+          cue.y = safeSpot.y;
+        }
+        cue.vx = 0;
+        cue.vy = 0;
+        cue.pocketed = false;
+        cue.pocketAnimProgress = 0;
+        cue.pocketedInPocketId = null;
+      }
 
       if (isOnlineRanked && onlineMatch?.matchId) {
         if (rankedActionInFlightRef.current) return;
@@ -2427,7 +2866,7 @@ export const GameView: React.FC<GameViewProps> = ({
           power: shotPower,
           spinX,
           spinY,
-          ...(rules.ballInHand ? { cueBallPos: { x: cue.x, y: cue.y } } : {}),
+          ...(curRules.ballInHand ? { cueBallPos: { x: cue.x, y: cue.y } } : {}),
         };
 
         void invokeRankedReferee('shot', {
@@ -2450,7 +2889,7 @@ export const GameView: React.FC<GameViewProps> = ({
             if (isSequenceConflictCode(res.code, res.error)) {
               const resync = await invokeRankedReferee('state', { matchId: onlineMatch.matchId });
               if (resync.ok) {
-                adoptRefereeState(resync);
+                commitRefereeOutcomeImmediately(resync);
                 if (resync.botNext && resync.status !== 'completed') {
                   void runRankedBotLoop(onlineMatch.matchId);
                 }
@@ -2469,7 +2908,7 @@ export const GameView: React.FC<GameViewProps> = ({
         power: shotPower,
         spinX,
         spinY,
-        cueBallPos: rules.ballInHand ? { x: cue.x, y: cue.y } : undefined,
+        cueBallPos: curRules.ballInHand ? { x: cue.x, y: cue.y } : undefined,
         cueId: activeCueId,
       };
 
@@ -2490,7 +2929,7 @@ export const GameView: React.FC<GameViewProps> = ({
       strikeFlashRef.current = 1;
       audioEngine.playCueHit(shotPower);
       triggerHaptic(settings.vibrationEnabled, Math.round(10 + shotPower * 25));
-      applyCueShot(ballsRef.current, shot, rules.headstringOnly, getCueStats(activeCueId), isOnlineRanked);
+      applyCueShot(ballsRef.current, shot, curRules.headstringOnly, getCueStats(activeCueId), isOnlineRanked);
       localTelemetryRef.current = {
         firstContactBallId: null,
         pocketedBallIds: [],
@@ -2505,13 +2944,12 @@ export const GameView: React.FC<GameViewProps> = ({
       isOnline,
       isOnlineRanked,
       onlineMatch,
-      rules.ballInHand,
-      rules.headstringOnly,
       settings.vibrationEnabled,
       spinX,
       spinY,
       yourSlot,
       adoptRefereeState,
+      commitRefereeOutcomeImmediately,
       runRankedBotLoop,
     ],
   );
@@ -2784,7 +3222,11 @@ export const GameView: React.FC<GameViewProps> = ({
   const turnBanner =
     rules.phase === 'gameover'
       ? rules.winReason || 'Game Over'
-      : isOnline
+      : simulating
+        ? lang === 'id'
+          ? 'Bola sedang bergerak...'
+          : 'Shot in progress...'
+        : isOnline
         ? is2v2
           ? activeSeatIndex === yourSeatIndex
             ? rules.ballInHand
@@ -2947,6 +3389,22 @@ export const GameView: React.FC<GameViewProps> = ({
                       }
                     })
                     .catch(() => {});
+                } else if (
+                  rules.shotCountA === 0 &&
+                  rules.shotCountB === 0 &&
+                  isSupabaseSessionActive()
+                ) {
+                  void cancelEscrowedMatchViaSupabase(onlineMatch.matchId)
+                    .then((res) => {
+                      if (res.ok && typeof res.coins === 'number') {
+                        onProfileUpdateRef.current({
+                          ...profileRef.current,
+                          coins: res.coins,
+                          updatedAt: new Date().toISOString(),
+                        });
+                      }
+                    })
+                    .catch(() => {});
                 } else if (onlineMatch.realtimeSync) {
                   const winnerUid = yourSlot === 'A' ? onlineMatch.playerB.uid : onlineMatch.playerA.uid;
                   const nextSeq = realtimeSeqRef.current + 1;
@@ -2970,11 +3428,14 @@ export const GameView: React.FC<GameViewProps> = ({
                     matchId: onlineMatch.matchId,
                     winnerSlot: 'B',
                     winReason: 'Player conceded the match.',
-                    shots: Math.max(1, rules.shotCountA),
+                    shots: Math.max(0, rules.shotCountA),
                     duration: Math.max(1, Math.round((Date.now() - realtimeMatchStartMsRef.current) / 1000)),
                     isBot: true,
                   }).catch(() => {});
                 }
+              }
+              if (onlineMatch?.matchId) {
+                clearSupabaseMatchCache(onlineMatch.matchId);
               }
               onExitToMenu();
             }}
@@ -3224,10 +3685,7 @@ export const GameView: React.FC<GameViewProps> = ({
               spinX={spinX}
               spinY={spinY}
               disabled={!canShoot}
-              onChange={(x, y) => {
-                setSpinX(x);
-                setSpinY(y);
-              }}
+              onChange={handleSpinChangeWithSync}
             />
           </div>
         </div>
@@ -3360,10 +3818,7 @@ export const GameView: React.FC<GameViewProps> = ({
               spinX={spinX}
               spinY={spinY}
               disabled={!canShoot}
-              onChange={(x, y) => {
-                setSpinX(x);
-                setSpinY(y);
-              }}
+              onChange={handleSpinChangeWithSync}
             />
           </div>
         </div>
@@ -3429,11 +3884,19 @@ export const GameView: React.FC<GameViewProps> = ({
             showAiAimGuide={Boolean(aiPreview?.showGuide)}
             aiTargetBallId={aiPreview?.targetBallId ?? null}
             isBotTurn={isBotTurn}
+            isOpponentTurn={Boolean(isOnline && !canShoot && rules.phase !== 'gameover')}
+            opponentAimAngle={opponentAim.angle}
+            opponentAimPower={opponentAim.power}
+            opponentCueId={activeCueId}
+            opponentSpinX={opponentAim.spinX}
+            opponentSpinY={opponentAim.spinY}
+            opponentStrikeSeq={opponentAim.strikeSeq}
             equippedCueId={activeCueId}
             equippedTableId={activeTableId}
             equippedEffectId={activeEffectId}
             settings={settings}
             onPlaceCueBall={handlePlaceCueBall}
+            onCueBallDrag={handleCueBallDrag}
             strikeFlashRef={strikeFlashRef}
             currentTurnLabel={rules.currentTurn}
             phaseLabel={rules.phase}
@@ -3615,7 +4078,7 @@ export const GameView: React.FC<GameViewProps> = ({
           <PowerBar
             disabled={!canShoot}
             power={power}
-            onPowerChange={setPower}
+            onPowerChange={handlePowerChangeWithSync}
             onShoot={handleShoot}
           />
         </div>
@@ -3921,6 +4384,9 @@ export const GameView: React.FC<GameViewProps> = ({
               : undefined
           }
           onBackHome={() => {
+            if (onlineMatch?.matchId) {
+              clearSupabaseMatchCache(onlineMatch.matchId);
+            }
             onExitToMenu();
           }}
           onInviteFriend={isOnline ? onInviteFriendFromResult : undefined}

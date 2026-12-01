@@ -9,12 +9,19 @@ import {
   TABLE_HEIGHT,
   TABLE_WIDTH,
 } from '../game/constants.ts';
-import { computeAimPrediction, isValidCueBallPlacement } from '../game/physics.ts';
+import { computeAimPrediction, findSafeCueBallSpot, isValidCueBallPlacement } from '../game/physics.ts';
 import type { BallState, BallSuit, GameVariant, PhysicsEvent, UserSettings } from '../game/types.ts';
 
 const RAIL_PAD = 64;
 const LOGICAL_W = TABLE_WIDTH + RAIL_PAD * 2;
 const LOGICAL_H = TABLE_HEIGHT + RAIL_PAD * 2;
+
+function lerpAngle(current: number, target: number, factor: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * factor;
+}
 
 interface Particle {
   active: boolean;
@@ -47,11 +54,19 @@ export interface BilliardCanvasProps {
   showAiAimGuide?: boolean;
   aiTargetBallId?: number | null;
   isBotTurn?: boolean;
+  isOpponentTurn?: boolean;
+  opponentAimAngle?: number;
+  opponentAimPower?: number;
+  opponentCueId?: string;
+  opponentSpinX?: number;
+  opponentSpinY?: number;
+  opponentStrikeSeq?: number;
   equippedCueId: string;
   equippedTableId: string;
   equippedEffectId: string;
   settings: UserSettings;
   onPlaceCueBall: (x: number, y: number) => void;
+  onCueBallDrag?: (x: number, y: number) => void;
   strikeFlashRef: React.MutableRefObject<number>;
   currentTurnLabel: string;
   phaseLabel: string;
@@ -78,11 +93,19 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   showAiAimGuide = false,
   aiTargetBallId = null,
   isBotTurn = false,
+  isOpponentTurn = false,
+  opponentAimAngle = 0,
+  opponentAimPower = 0,
+  opponentCueId,
+  opponentSpinX = 0,
+  opponentSpinY = 0,
+  opponentStrikeSeq = 0,
   equippedCueId,
   equippedTableId,
   equippedEffectId,
   settings,
   onPlaceCueBall,
+  onCueBallDrag,
   strikeFlashRef,
   currentTurnLabel,
   phaseLabel,
@@ -101,6 +124,20 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   const prevPocketedRef = useRef<number[]>([]);
   const [recentReturnedBalls, setRecentReturnedBalls] = useState<number[]>([]);
 
+  const oppVisualRef = useRef({
+    angle: opponentAimAngle,
+    power: 0,
+    strikeFlash: 0,
+    lastStrikeSeq: opponentStrikeSeq,
+  });
+
+  useEffect(() => {
+    if (opponentStrikeSeq > oppVisualRef.current.lastStrikeSeq) {
+      oppVisualRef.current.lastStrikeSeq = opponentStrikeSeq;
+      oppVisualRef.current.strikeFlash = 1;
+    }
+  }, [opponentStrikeSeq]);
+
   const propsRef = useRef({
     aimAngle,
     power,
@@ -117,6 +154,12 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     showAiAimGuide,
     aiTargetBallId,
     isBotTurn,
+    isOpponentTurn,
+    opponentAimAngle,
+    opponentAimPower,
+    opponentCueId,
+    opponentSpinX,
+    opponentSpinY,
     equippedCueId,
     equippedTableId,
     equippedEffectId,
@@ -124,6 +167,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     settings,
     onAimChange,
     onPlaceCueBall,
+    onCueBallDrag,
   });
   propsRef.current = {
     aimAngle,
@@ -141,6 +185,12 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     showAiAimGuide,
     aiTargetBallId,
     isBotTurn,
+    isOpponentTurn,
+    opponentAimAngle,
+    opponentAimPower,
+    opponentCueId,
+    opponentSpinX,
+    opponentSpinY,
     equippedCueId,
     equippedTableId,
     equippedEffectId,
@@ -148,6 +198,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     settings,
     onAimChange,
     onPlaceCueBall,
+    onCueBallDrag,
   };
 
   // Pooled zero-GC particle ring buffer
@@ -177,6 +228,8 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     cueCandidateX: number;
     cueCandidateY: number;
     cueCandidateValid: boolean;
+    lastValidCueX: number;
+    lastValidCueY: number;
   }>({
     mode: 'none',
     pointerId: null,
@@ -187,7 +240,16 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     cueCandidateX: HEADSTRING_X - 40,
     cueCandidateY: TABLE_HEIGHT / 2,
     cueCandidateValid: true,
+    lastValidCueX: HEADSTRING_X - 40,
+    lastValidCueY: TABLE_HEIGHT / 2,
   });
+
+  useEffect(() => {
+    if (!canShoot || isSimulating) {
+      dragStateRef.current.mode = 'none';
+      dragStateRef.current.pointerId = null;
+    }
+  }, [canShoot, isSimulating]);
 
   const screenToTable = (clientX: number, clientY: number): { tx: number; ty: number } => {
     const canvas = canvasRef.current;
@@ -207,10 +269,31 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     const cue = ballsRef.current.find((b) => b.id === 0);
     if (!cue) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const distToCue = Math.hypot(tx - cue.x, ty - cue.y);
+    if (p.ballInHand && cue.pocketed) {
+      const safe = findSafeCueBallSpot(ballsRef.current, p.headstringOnly);
+      cue.x = safe.x;
+      cue.y = safe.y;
+      cue.vx = 0;
+      cue.vy = 0;
+      cue.pocketed = false;
+      cue.pocketAnimProgress = 0;
+      cue.pocketedInPocketId = null;
+    }
 
-    if (p.ballInHand && distToCue <= BALL_RADIUS * 3.2) {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer capture unavailability
+    }
+    const distToCue = Math.hypot(tx - cue.x, ty - cue.y);
+    const grabRadius = e.pointerType === 'touch' ? BALL_RADIUS * 5.2 : BALL_RADIUS * 4.4;
+
+    if (p.ballInHand && distToCue <= grabRadius) {
+      const safeCurrent = isValidCueBallPlacement(ballsRef.current, cue.x, cue.y, p.headstringOnly)
+        ? { x: cue.x, y: cue.y }
+        : findSafeCueBallSpot(ballsRef.current, p.headstringOnly);
+      cue.x = safeCurrent.x;
+      cue.y = safeCurrent.y;
       dragStateRef.current = {
         mode: 'place_cue',
         pointerId: e.pointerId,
@@ -218,9 +301,11 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         startClientX: e.clientX,
         startClientY: e.clientY,
         movedDist: 0,
-        cueCandidateX: cue.x,
-        cueCandidateY: cue.y,
+        cueCandidateX: safeCurrent.x,
+        cueCandidateY: safeCurrent.y,
         cueCandidateValid: true,
+        lastValidCueX: safeCurrent.x,
+        lastValidCueY: safeCurrent.y,
       };
     } else {
       const startPointerAngle = Math.atan2(ty - cue.y, tx - cue.x);
@@ -234,6 +319,8 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         cueCandidateX: cue.x,
         cueCandidateY: cue.y,
         cueCandidateValid: true,
+        lastValidCueX: cue.x,
+        lastValidCueY: cue.y,
       };
     }
     kickRenderRef.current();
@@ -264,6 +351,11 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
       if (valid) {
         cue.x = cx;
         cue.y = cy;
+        cue.pocketed = false;
+        cue.pocketAnimProgress = 0;
+        ds.lastValidCueX = cx;
+        ds.lastValidCueY = cy;
+        p.onCueBallDrag?.(cx, cy);
       }
     } else if (ds.mode === 'aim') {
       const nextPointerAngle = Math.atan2(ty - cue.y, tx - cue.x);
@@ -294,10 +386,24 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     const ds = dragStateRef.current;
     if (ds.pointerId !== e.pointerId) return;
 
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore already released capture
+    }
+
     const p = propsRef.current;
     if (ds.mode === 'place_cue') {
       const cue = ballsRef.current.find((b) => b.id === 0);
       if (cue) {
+        if (!isValidCueBallPlacement(ballsRef.current, cue.x, cue.y, p.headstringOnly)) {
+          cue.x = ds.lastValidCueX;
+          cue.y = ds.lastValidCueY;
+        }
+        cue.pocketed = false;
+        cue.pocketAnimProgress = 0;
         p.onPlaceCueBall(cue.x, cue.y);
       }
     } else if (ds.mode === 'aim' && ds.movedDist < 6) {
@@ -930,17 +1036,17 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         }
       }
 
-      // 6. Ball-in-Hand Halo Indicator
+      // 6. Ball-in-Hand Halo Indicator (Self: sky blue/crimson, Opponent: brushed amber-rose)
       const cue = balls.find((b) => b.id === 0);
-      if (cue && !cue.pocketed && p.canShoot && p.ballInHand && !p.isSimulating) {
+      if (cue && !cue.pocketed && p.ballInHand && !p.isSimulating && (p.canShoot || p.isOpponentTurn)) {
         const ds = dragStateRef.current;
-        const valid = ds.mode === 'place_cue' ? ds.cueCandidateValid : true;
+        const valid = p.canShoot && ds.mode === 'place_cue' ? ds.cueCandidateValid : true;
         ctx.save();
-        ctx.strokeStyle = valid ? '#38bdf8' : '#f87171';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = p.canShoot ? (valid ? '#38bdf8' : '#f87171') : '#fb923c';
+        ctx.lineWidth = 2.4;
         ctx.setLineDash([4, 3]);
         ctx.beginPath();
-        ctx.arc(cue.x, cue.y, BALL_RADIUS + 7, 0, Math.PI * 2);
+        ctx.arc(cue.x, cue.y, BALL_RADIUS + 8, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -960,32 +1066,74 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         }
       }
 
-      // 7. Crisp Aiming Sight Lines & Full-Length Luxury Cue Stick
-      if (cue && !cue.pocketed && !p.isSimulating && (p.canShoot || p.showAiAimGuide || p.power > 0)) {
-        const cueStats = getEffectiveCueStats(p.equippedCueId, Boolean(p.isRanked));
+      // Smooth opponent cue interpolation and lunge decay
+      const ov = oppVisualRef.current;
+      if (!p.isSimulating && p.isOpponentTurn && !p.canShoot) {
+        ov.angle = lerpAngle(ov.angle, p.opponentAimAngle ?? 0, Math.min(1, dt * 16));
+        ov.power += ((p.opponentAimPower ?? 0) - ov.power) * Math.min(1, dt * 18);
+        if (ov.strikeFlash > 0) {
+          ov.strikeFlash = Math.max(0, ov.strikeFlash - dt * 5.2);
+        }
+      } else {
+        ov.power = 0;
+        ov.strikeFlash = 0;
+      }
+
+      const showSelfGuide = Boolean(cue && !cue.pocketed && !p.isSimulating && (p.canShoot || p.showAiAimGuide));
+      const showOppGuide = Boolean(
+        cue && !cue.pocketed && !p.isSimulating && !p.canShoot && !p.showAiAimGuide && p.isOpponentTurn,
+      );
+
+      // 7. Crisp Aiming Sight Lines & Full-Length Luxury Cue Stick (Self or Live Opponent)
+      if (cue && (showSelfGuide || showOppGuide)) {
+        const isRemoteAim = showOppGuide;
+        const activeAimAngle = isRemoteAim ? ov.angle : p.aimAngle;
+        const activeAimPower = isRemoteAim ? ov.power : p.power;
+        const activeSpinX = isRemoteAim ? p.opponentSpinX ?? 0 : p.spinX;
+        const activeSpinY = isRemoteAim ? p.opponentSpinY ?? 0 : p.spinY;
+        const activeStrikeFlash = isRemoteAim ? ov.strikeFlash : strikeFlashRef.current;
+        const activeCueId = isRemoteAim ? p.opponentCueId || p.equippedCueId : p.equippedCueId;
+        const activeCueItem =
+          SHOP_CATALOG.find((i) => i.category === 'cue' && i.id === activeCueId) || cueItem;
+
+        const cueStats = getEffectiveCueStats(activeCueId, Boolean(p.isRanked));
         const isProGuide = (p.settings.aimGuide || 'pro') === 'pro';
-        const targetGuideLen = isProGuide
-          ? 105 + (cueStats.aim / 100) * 165
-          : 48 + (cueStats.aim / 100) * 55;
-        const deflectGuideLen = isProGuide
-          ? 52 + (cueStats.aim / 100) * 80
-          : 26 + (cueStats.aim / 100) * 32;
+        const targetGuideLen = isRemoteAim
+          ? 76
+          : isProGuide
+            ? 105 + (cueStats.aim / 100) * 165
+            : 48 + (cueStats.aim / 100) * 55;
+        const deflectGuideLen = isRemoteAim
+          ? 34
+          : isProGuide
+            ? 52 + (cueStats.aim / 100) * 80
+            : 26 + (cueStats.aim / 100) * 32;
 
         const pred = computeAimPrediction(
           balls,
-          p.aimAngle,
-          p.spinY,
+          activeAimAngle,
+          activeSpinY,
           p.currentGroup,
           p.isBreakShot,
           p.gameVariant,
         );
 
-        const lineColor = pred.isLegalTarget ? '#ffffff' : '#f87171';
+        const lineColor = isRemoteAim
+          ? pred.isLegalTarget
+            ? '#fb923c'
+            : '#fb7185'
+          : pred.isLegalTarget
+            ? '#ffffff'
+            : '#f87171';
 
         ctx.save();
+        if (isRemoteAim) {
+          ctx.globalAlpha = 0.84;
+          ctx.setLineDash([7, 5]);
+        }
         // Subtle dark outer halo under sight line for crystal clarity on any felt color
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.42)';
-        ctx.lineWidth = 4.2;
+        ctx.lineWidth = isRemoteAim ? 3.4 : 4.2;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(cue.x, cue.y);
@@ -994,19 +1142,19 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
 
         // Primary bright aiming line
         ctx.strokeStyle = lineColor;
-        ctx.lineWidth = 2.1;
+        ctx.lineWidth = isRemoteAim ? 1.8 : 2.1;
         ctx.beginPath();
         ctx.moveTo(cue.x, cue.y);
         ctx.lineTo(pred.ghostX, pred.ghostY);
         ctx.stroke();
 
-        // Side-english swerve preview arc when spinX is dialed in
-        if (isProGuide && Math.abs(p.spinX) > 0.12) {
+        // Side-english swerve preview arc when spinX is dialed in (self shot)
+        if (!isRemoteAim && isProGuide && Math.abs(activeSpinX) > 0.12) {
           const midX = (cue.x + pred.ghostX) * 0.5;
           const midY = (cue.y + pred.ghostY) * 0.5;
-          const perpX = -Math.sin(p.aimAngle);
-          const perpY = Math.cos(p.aimAngle);
-          const curveAmt = p.spinX * 16;
+          const perpX = -Math.sin(activeAimAngle);
+          const perpY = Math.cos(activeAimAngle);
+          const curveAmt = activeSpinX * 16;
           ctx.save();
           ctx.strokeStyle = 'rgba(56, 189, 248, 0.72)';
           ctx.lineWidth = 1.6;
@@ -1019,19 +1167,21 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         }
 
         // Ghost ball ring at exact impact point
+        ctx.setLineDash(isRemoteAim ? [4, 3] : []);
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
-        ctx.lineWidth = 4;
+        ctx.lineWidth = isRemoteAim ? 3.2 : 4;
         ctx.beginPath();
         ctx.arc(pred.ghostX, pred.ghostY, BALL_RADIUS, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.strokeStyle = lineColor;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = isRemoteAim ? 1.7 : 2;
         ctx.beginPath();
         ctx.arc(pred.ghostX, pred.ghostY, BALL_RADIUS, 0, Math.PI * 2);
         ctx.stroke();
 
         if (!pred.isLegalTarget && pred.hitType === 'ball') {
+          ctx.setLineDash([]);
           ctx.strokeStyle = '#ef4444';
           ctx.lineWidth = 2.4;
           ctx.beginPath();
@@ -1053,7 +1203,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
           const hitBall = balls.find((b) => b.id === pred.targetBallId);
           if (hitBall) {
             ctx.strokeStyle = 'rgba(0,0,0,0.38)';
-            ctx.lineWidth = 4.5;
+            ctx.lineWidth = isRemoteAim ? 3.5 : 4.5;
             ctx.beginPath();
             ctx.moveTo(hitBall.x, hitBall.y);
             ctx.lineTo(
@@ -1062,8 +1212,12 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
             );
             ctx.stroke();
 
-            ctx.strokeStyle = pred.isLegalTarget ? '#fde047' : 'rgba(248, 113, 113, 0.72)';
-            ctx.lineWidth = 2.6;
+            ctx.strokeStyle = isRemoteAim
+              ? 'rgba(251, 146, 60, 0.85)'
+              : pred.isLegalTarget
+                ? '#fde047'
+                : 'rgba(248, 113, 113, 0.72)';
+            ctx.lineWidth = isRemoteAim ? 2.0 : 2.6;
             ctx.beginPath();
             ctx.moveTo(hitBall.x, hitBall.y);
             ctx.lineTo(
@@ -1072,8 +1226,8 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
             );
             ctx.stroke();
 
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-            ctx.lineWidth = 1.8;
+            ctx.strokeStyle = isRemoteAim ? 'rgba(253, 186, 116, 0.55)' : 'rgba(255, 255, 255, 0.72)';
+            ctx.lineWidth = 1.6;
             ctx.beginPath();
             ctx.moveTo(pred.ghostX, pred.ghostY);
             ctx.lineTo(
@@ -1083,8 +1237,8 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
             ctx.stroke();
           }
         } else {
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-          ctx.lineWidth = 1.8;
+          ctx.strokeStyle = isRemoteAim ? 'rgba(253, 186, 116, 0.45)' : 'rgba(255, 255, 255, 0.55)';
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(pred.ghostX, pred.ghostY);
           ctx.lineTo(
@@ -1096,16 +1250,19 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         ctx.restore();
 
         // Full-Length Tournament Cue Stick (595px realistic proportional 3D cue)
-        const pullback = p.power * 145 - strikeFlashRef.current * 28;
+        const pullback = activeAimPower * 145 - activeStrikeFlash * 30;
         const tipDist = BALL_RADIUS + 11 + Math.max(-5, pullback);
         const cueLength = 595;
         const shaftEnd = 318;
-        const cueStyle = cueItem.cueStyle || 'classic';
-        const wrapColor = cueItem.wrapColor || 'rgba(0,0,0,0.42)';
+        const cueStyle = activeCueItem.cueStyle || 'classic';
+        const wrapColor = activeCueItem.wrapColor || 'rgba(0,0,0,0.42)';
 
         ctx.save();
         ctx.translate(cue.x, cue.y);
-        ctx.rotate(p.aimAngle + Math.PI);
+        ctx.rotate(activeAimAngle + Math.PI);
+        if (isRemoteAim) {
+          ctx.globalAlpha = 0.88;
+        }
 
         // Soft cast shadow on felt
         ctx.fillStyle = 'rgba(0,0,0,0.44)';
@@ -1118,7 +1275,11 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         ctx.fill();
 
         // Chalked Pro Tip
-        ctx.fillStyle = cueStyle === 'royal' || cueStyle === 'burl' ? '#0ea5e9' : '#38bdf8';
+        ctx.fillStyle = isRemoteAim
+          ? '#fb7185'
+          : cueStyle === 'royal' || cueStyle === 'burl'
+            ? '#0ea5e9'
+            : '#38bdf8';
         ctx.beginPath();
         ctx.roundRect(tipDist, -2.3, 5, 4.6, 1.5);
         ctx.fill();
@@ -1131,11 +1292,11 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
 
         // Tapered Cylindrical 3D Shaft
         const shaftGrad = ctx.createLinearGradient(0, -4.5, 0, 4.5);
-        shaftGrad.addColorStop(0, cueItem.primaryColor);
+        shaftGrad.addColorStop(0, activeCueItem.primaryColor);
         shaftGrad.addColorStop(0.28, 'rgba(255,255,255,0.48)');
-        shaftGrad.addColorStop(0.58, cueItem.primaryColor);
+        shaftGrad.addColorStop(0.58, activeCueItem.primaryColor);
         shaftGrad.addColorStop(1, 'rgba(0,0,0,0.38)');
-        ctx.fillStyle = cueItem.primaryColor;
+        ctx.fillStyle = activeCueItem.primaryColor;
         ctx.beginPath();
         ctx.moveTo(tipDist + 16.5, -2.5);
         ctx.lineTo(tipDist + shaftEnd, -4.4);
@@ -1147,19 +1308,19 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         ctx.fill();
 
         // Joint Collar & Twin Precision Rings
-        ctx.fillStyle = cueItem.accentColor;
+        ctx.fillStyle = activeCueItem.accentColor;
         ctx.fillRect(tipDist + shaftEnd - 3, -4.7, 10, 9.4);
         ctx.fillStyle = '#09090b';
         ctx.fillRect(tipDist + shaftEnd + 1, -4.7, 2, 9.4);
 
         // Tapered Butt / Forearm & Handle
         const buttGrad = ctx.createLinearGradient(0, -6.8, 0, 6.8);
-        buttGrad.addColorStop(0, cueItem.secondaryColor);
+        buttGrad.addColorStop(0, activeCueItem.secondaryColor);
         buttGrad.addColorStop(0.26, 'rgba(255,255,255,0.28)');
-        buttGrad.addColorStop(0.55, cueItem.secondaryColor);
+        buttGrad.addColorStop(0.55, activeCueItem.secondaryColor);
         buttGrad.addColorStop(1, '#020617');
 
-        ctx.fillStyle = cueItem.secondaryColor;
+        ctx.fillStyle = activeCueItem.secondaryColor;
         ctx.beginPath();
         ctx.moveTo(tipDist + shaftEnd + 7, -4.4);
         ctx.lineTo(tipDist + cueLength, -6.6);
@@ -1172,7 +1333,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
 
         // Forearm Decorative Splice Points (between joint and wrap)
         if (cueStyle === 'burl' || cueStyle === 'royal' || cueStyle === 'classic') {
-          ctx.fillStyle = cueItem.accentColor;
+          ctx.fillStyle = activeCueItem.accentColor;
           ctx.beginPath();
           ctx.moveTo(tipDist + shaftEnd + 12, -3.5);
           ctx.lineTo(tipDist + shaftEnd + 40, -1.1);
@@ -1193,7 +1354,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
 
         // Craftsmanship Butt Sleeve Inlays by Style
         if (cueStyle === 'gem' || cueStyle === 'royal') {
-          ctx.fillStyle = cueItem.accentColor;
+          ctx.fillStyle = activeCueItem.accentColor;
           for (let d = 0; d < 3; d++) {
             const dx = tipDist + shaftEnd + 190 + d * 24;
             ctx.beginPath();
@@ -1225,7 +1386,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         }
 
         // Accent Butt Rings & Butt Cap
-        ctx.fillStyle = cueItem.accentColor;
+        ctx.fillStyle = activeCueItem.accentColor;
         ctx.fillRect(tipDist + shaftEnd + 40, -4.9, 4, 9.8);
         ctx.fillRect(tipDist + shaftEnd + 170, -5.9, 4, 11.8);
         ctx.fillRect(tipDist + cueLength - 15, -6.6, 11, 13.2);
@@ -1266,9 +1427,15 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
       ctx.restore();
 
       const stillParticles = particlesRef.current.some((pt) => pt.active);
+      const stillOpponentAnimating =
+        showOppGuide &&
+        (Math.abs(ov.power - (p.opponentAimPower ?? 0)) > 0.005 ||
+          Math.abs(ov.angle - (p.opponentAimAngle ?? 0)) > 0.005 ||
+          ov.strikeFlash > 0);
       if (
         p.isSimulating ||
         stillParticles ||
+        stillOpponentAnimating ||
         pendingEventsRef.current.length > 0 ||
         hasPocketAnim ||
         strikeFlashRef.current > 0 ||

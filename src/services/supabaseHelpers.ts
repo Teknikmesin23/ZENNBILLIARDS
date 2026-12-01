@@ -5,6 +5,7 @@ import {
   resolveEquippedBackground,
 } from '../game/backgrounds.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
+import { calculateDailyRewardCoins } from '../game/dailyReward.ts';
 import { sanitizePlayerLocation } from '../game/location.ts';
 import {
   formatPlayerId,
@@ -224,6 +225,11 @@ export function mapProfileRowToUserProfile(
       : '';
   const customAvatarUrl = isValidCustomAvatarUrl(customAvatarCandidate) ? customAvatarCandidate : '';
 
+  const hasRowVal = (snake: string, camel: string): boolean => {
+    const val = row[snake] ?? row[camel];
+    return val !== undefined && val !== null;
+  };
+
   const num = (snake: string, camel: string, def: number, min = 0): number => {
     const val = row[snake] ?? row[camel];
     return typeof val === 'number' && Number.isFinite(val) ? Math.max(min, Math.floor(val)) : def;
@@ -235,14 +241,33 @@ export function mapProfileRowToUserProfile(
   };
 
   const dbAvatarPreset = dbAvatarUrl.startsWith('avatar_') ? dbAvatarUrl : '';
-  const baseCoins =
-    typeof options?.walletCoins === 'number' && Number.isFinite(options.walletCoins)
-      ? Math.max(0, Math.floor(options.walletCoins))
-      : num('coins', 'coins', 15000, 0);
-  const coinDelta = typeof extras.coinDelta === 'number' && Number.isFinite(extras.coinDelta)
-    ? Math.trunc(extras.coinDelta)
-    : 0;
+  const hasAuthoritativeWallet =
+    typeof options?.walletCoins === 'number' && Number.isFinite(options.walletCoins);
+  const baseCoins = hasAuthoritativeWallet
+    ? Math.max(0, Math.floor(options.walletCoins!))
+    : num('coins', 'coins', 15000, 0);
+  const coinDelta =
+    !hasAuthoritativeWallet &&
+    typeof extras.coinDelta === 'number' &&
+    Number.isFinite(extras.coinDelta)
+      ? Math.trunc(extras.coinDelta)
+      : 0;
   const rankPoints = num('rank_points', 'rankPoints', 0, 0);
+  const dbHighestRp = hasRowVal('highest_rank_points', 'highestRankPoints')
+    ? num('highest_rank_points', 'highestRankPoints', rankPoints, 0)
+    : undefined;
+  const resolvedDailyStreak = hasRowVal('daily_streak', 'dailyStreak')
+    ? num('daily_streak', 'dailyStreak', 0, 0)
+    : (extras.dailyStreak ?? 0);
+  const resolvedLastDailyClaim = hasRowVal('last_daily_claim', 'lastDailyClaim')
+    ? String(row.last_daily_claim ?? row.lastDailyClaim ?? '')
+    : (extras.lastDailyClaim ?? '');
+  const resolvedLevel = hasRowVal('level', 'level')
+    ? num('level', 'level', 1, 1)
+    : (extras.level ?? 1);
+  const resolvedXp = hasRowVal('xp', 'xp')
+    ? num('xp', 'xp', 0, 0)
+    : (extras.xp ?? 0);
 
   return {
     uid,
@@ -260,26 +285,22 @@ export function mapProfileRowToUserProfile(
     equippedVenue: extras.equippedVenue || str('equipped_venue', 'equippedVenue', 'venue_billiard_cafe'),
     equippedEffect: extras.equippedEffect || str('equipped_effect', 'equippedEffect', 'effect_classic'),
     ownedItems,
-    level: extras.level ?? num('level', 'level', 1, 1),
-    xp: extras.xp ?? num('xp', 'xp', 0, 0),
+    level: resolvedLevel,
+    xp: resolvedXp,
     coins: Math.max(0, baseCoins + coinDelta),
     rating: extras.rating ?? num('rating', 'rating', 1000, 100),
     rankPoints,
     highestRankPoints: Math.max(
       rankPoints,
-      extras.highestRankPoints ?? num('highest_rank_points', 'highestRankPoints', rankPoints, 0),
+      dbHighestRp ?? extras.highestRankPoints ?? rankPoints,
     ),
     claimedTierRewards,
     wins: extras.wins ?? num('wins', 'wins', 0, 0),
     losses: extras.losses ?? num('losses', 'losses', 0, 0),
     matches: extras.matches ?? num('matches', 'matches', 0, 0),
     stats: normalizePlayerStats((extras.stats ?? row.stats) as Partial<PlayerStatsSummary> | null | undefined),
-    dailyStreak: extras.dailyStreak ?? num('daily_streak', 'dailyStreak', 0, 0),
-    lastDailyClaim:
-      extras.lastDailyClaim ??
-      (typeof (row.last_daily_claim ?? row.lastDailyClaim) === 'string'
-        ? String(row.last_daily_claim ?? row.lastDailyClaim)
-        : ''),
+    dailyStreak: resolvedDailyStreak,
+    lastDailyClaim: resolvedLastDailyClaim,
     online: typeof row.online === 'boolean' ? row.online : undefined,
     createdAt: toIsoTimestamp(row.created_at ?? row.createdAt, now),
     updatedAt: toIsoTimestamp(row.updated_at ?? row.updatedAt, now),
@@ -405,6 +426,8 @@ export interface OnlineMatchSettlementResult {
   rankPointsDelta?: number;
   coins?: number;
   coinsDelta?: number;
+  baseCoinsDelta?: number;
+  betPotWon?: number;
   error?: string;
 }
 
@@ -440,6 +463,9 @@ export function parseOnlineMatchSettlementPayload(data: unknown): OnlineMatchSet
     rankPointsDelta: typeof payload.rank_points_delta === 'number' ? payload.rank_points_delta : undefined,
     coins: typeof payload.coins === 'number' ? payload.coins : undefined,
     coinsDelta: typeof payload.coins_delta === 'number' ? payload.coins_delta : undefined,
+    baseCoinsDelta:
+      typeof payload.base_coins_delta === 'number' ? payload.base_coins_delta : undefined,
+    betPotWon: typeof payload.bet_pot_won === 'number' ? payload.bet_pot_won : undefined,
   };
 }
 
@@ -640,6 +666,7 @@ export interface DailyRewardRpcResult {
   code?: string;
   rewardCoins?: number;
   streak?: number;
+  streakReset?: boolean;
   lastDailyClaim?: string;
   coins?: number;
   error?: string;
@@ -657,10 +684,18 @@ export function parseDailyRewardPayload(data: unknown): DailyRewardRpcResult {
       error: String(p.error || 'Daily reward claim rejected'),
     };
   }
+  const streak =
+    typeof p.streak === 'number' && Number.isFinite(p.streak)
+      ? Math.max(1, Math.floor(p.streak))
+      : 1;
   return {
     ok: true,
-    rewardCoins: typeof p.reward_coins === 'number' ? Math.max(0, Math.floor(p.reward_coins)) : 5000,
-    streak: typeof p.streak === 'number' ? Math.max(1, Math.floor(p.streak)) : 1,
+    rewardCoins:
+      typeof p.reward_coins === 'number' && Number.isFinite(p.reward_coins)
+        ? Math.max(0, Math.floor(p.reward_coins))
+        : calculateDailyRewardCoins(streak),
+    streak,
+    streakReset: Boolean(p.streak_reset),
     lastDailyClaim: typeof p.last_daily_claim === 'string' ? p.last_daily_claim : '',
     coins: typeof p.coins === 'number' && Number.isFinite(p.coins) ? Math.max(0, Math.floor(p.coins)) : undefined,
   };

@@ -3,7 +3,8 @@ import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { isValidProfileBackgroundId, normalizeOwnedBackgrounds, resolveEquippedBackground } from '../game/backgrounds.ts';
 import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { DEFAULT_KEY_BINDINGS, normalizeKeyBindings } from '../game/controls.ts';
-import { computeCalibratedMatchCoins } from '../game/elo.ts';
+import { getMakassarDateKey } from '../game/dailyReward.ts';
+import { computeMatchRewards } from '../game/elo.ts';
 import {
   getBrowserTimezoneRegion,
   isRealRegisteredPlayer,
@@ -274,7 +275,18 @@ async function fetchWalletCoins(uid: string): Promise<number | undefined> {
 const PROFILE_SELECT_BASE =
   'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at';
 const PROFILE_SELECT_EXTENDED =
-  'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, active_background, owned_backgrounds, highest_rank_points, claimed_tier_rewards, owned_items, equipped_cue, equipped_table, equipped_venue, equipped_frame, equipped_effect, equipped_avatar, daily_streak, last_daily_claim, created_at';
+  'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, active_background, owned_backgrounds, highest_rank_points, claimed_tier_rewards, owned_items, equipped_cue, equipped_table, equipped_venue, equipped_frame, equipped_effect, equipped_avatar, daily_streak, last_daily_claim, xp, level, likes_count, created_at';
+
+export async function fetchMyWalletCoinsViaSupabase(uid?: string): Promise<number | undefined> {
+  if (!supabase || !isSupabaseSessionActive()) return undefined;
+  const targetUid = uid || (await getCurrentSupabaseUser())?.id;
+  if (!targetUid) return undefined;
+  const coins = await fetchWalletCoins(targetUid);
+  if (typeof coins === 'number') {
+    saveLocalSupabaseExtras(targetUid, { coinDelta: 0 });
+  }
+  return coins;
+}
 
 function isMissingColumnOrRpcError(err: unknown): boolean {
   const { code, message } = extractSupabaseErrorInfo(err);
@@ -428,6 +440,9 @@ export async function syncSupabaseUserProfile(
 
       await applyStarterRpcOnRow(existingRow);
 
+      if (typeof walletCoins === 'number') {
+        saveLocalSupabaseExtras(user.id, { coinDelta: 0 });
+      }
       const mappedExisting = mapProfileRowToUserProfile(existingRow as Record<string, unknown>, user.id, {
         walletCoins,
         authProvider,
@@ -486,6 +501,9 @@ export async function syncSupabaseUserProfile(
       const { row: retryRow } = await selectProfileRowWithFallback(user.id);
       if (retryRow) {
         await applyStarterRpcOnRow(retryRow);
+        if (typeof walletCoins === 'number') {
+          saveLocalSupabaseExtras(user.id, { coinDelta: 0 });
+        }
         const mappedRetry = mapProfileRowToUserProfile(retryRow, user.id, {
           walletCoins,
           authProvider,
@@ -500,6 +518,9 @@ export async function syncSupabaseUserProfile(
     }
 
     await applyStarterRpcOnRow(insertedRow);
+    if (typeof walletCoins === 'number') {
+      saveLocalSupabaseExtras(user.id, { coinDelta: 0 });
+    }
 
     const mappedInserted = mapProfileRowToUserProfile(insertedRow as Record<string, unknown>, user.id, {
       walletCoins,
@@ -673,7 +694,7 @@ async function resolveCurrentProfileSnapshot(passedProfile?: UserProfile): Promi
 }
 
 export async function claimDailyRewardViaSupabase(currentProfile?: UserProfile): Promise<
-  | { ok: true; rewardCoins: number; streak: number; profile: UserProfile }
+  | { ok: true; rewardCoins: number; streak: number; streakReset?: boolean; profile: UserProfile }
   | { ok: false; error: string }
 > {
   const base = await resolveCurrentProfileSnapshot(currentProfile);
@@ -688,7 +709,7 @@ export async function claimDailyRewardViaSupabase(currentProfile?: UserProfile):
       if (isMissingColumnOrRpcError(error)) {
         return {
           ok: false,
-          error: 'Daily reward claim requires applying Supabase migration 20261130000000_zenn_economy_ranked_and_rewards.sql first.',
+          error: 'Daily reward claim requires applying Supabase migration 20261201000000_zenn_gameplay_ranked_betting_daily_repair.sql first.',
         };
       }
       return { ok: false, error: info.message || 'Failed to claim daily reward' };
@@ -701,7 +722,7 @@ export async function claimDailyRewardViaSupabase(currentProfile?: UserProfile):
 
     const rewardCoins = parsed.rewardCoins ?? 5000;
     const nextStreak = parsed.streak ?? Math.max(1, base.dailyStreak + 1);
-    const today = parsed.lastDailyClaim || new Date().toISOString().slice(0, 10);
+    const today = parsed.lastDailyClaim || getMakassarDateKey();
     const nextCoins = typeof parsed.coins === 'number' ? parsed.coins : base.coins + rewardCoins;
 
     saveLocalSupabaseExtras(base.uid, {
@@ -714,6 +735,7 @@ export async function claimDailyRewardViaSupabase(currentProfile?: UserProfile):
       ok: true,
       rewardCoins,
       streak: nextStreak,
+      streakReset: parsed.streakReset,
       profile: {
         ...base,
         coins: nextCoins,
@@ -1052,8 +1074,52 @@ export async function claimTierRewardViaSupabase(
   }
 }
 
+export async function startQuickAiMatchViaSupabase(params: {
+  matchId: string;
+  entryFee: number;
+  gameVariant: GameVariant;
+}): Promise<{ ok: boolean; coins?: number; code?: string; error?: string }> {
+  if (!supabase || !isSupabaseSessionActive()) {
+    return { ok: true };
+  }
+  try {
+    const { data, error } = await supabase.rpc('start_quick_ai_match', {
+      p_match_id: params.matchId,
+      p_stake: Math.max(0, Math.floor(params.entryFee || 0)),
+      p_ball_mode: params.gameVariant === '9ball' ? '9_ball' : '8_ball',
+    });
+    if (error) {
+      if (isMissingColumnOrRpcError(error)) {
+        return { ok: true };
+      }
+      const info = extractSupabaseErrorInfo(error);
+      return { ok: false, code: info.code || undefined, error: info.message || 'Could not start Quick Match.' };
+    }
+    const rec = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    if (rec.ok === false) {
+      return {
+        ok: false,
+        code: typeof rec.code === 'string' ? rec.code : undefined,
+        error: typeof rec.error === 'string' ? rec.error : 'Not enough coins for this table stake.',
+        coins: typeof rec.coins === 'number' ? Math.max(0, Math.floor(rec.coins)) : undefined,
+      };
+    }
+    const user = await getCurrentSupabaseUser();
+    if (user?.id) {
+      saveLocalSupabaseExtras(user.id, { coinDelta: 0 });
+    }
+    return {
+      ok: true,
+      coins: typeof rec.coins === 'number' ? Math.max(0, Math.floor(rec.coins)) : undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: extractSupabaseErrorInfo(err).message || 'Failed to register Quick Match session.' };
+  }
+}
+
 export async function recordQuickAiMatchViaSupabase(params: {
   matchId: string;
+  sessionId?: string;
   won: boolean;
   entryFee: number;
   shots: number;
@@ -1062,11 +1128,14 @@ export async function recordQuickAiMatchViaSupabase(params: {
   opponentAvatar: string;
   opponentRating: number;
   gameVariant: GameVariant;
+  gameMode?: 'practice' | 'quick_match' | 'private_room';
   currentProfile?: UserProfile;
 }): Promise<{
   ok: boolean;
   xpEarned?: number;
   coinsEarned?: number;
+  baseCoinsEarned?: number;
+  betCoinsWon?: number;
   ratingDelta?: number;
   profile?: UserProfile;
   error?: string;
@@ -1074,46 +1143,83 @@ export async function recordQuickAiMatchViaSupabase(params: {
   const base = await resolveCurrentProfileSnapshot(params.currentProfile);
   if (!base) return { ok: false, error: 'Not signed in' };
 
-  const xpEarned = params.won ? 80 + Math.min(75, params.shots * 5) : 30 + Math.min(30, params.shots * 3);
-  const calibratedEarned = computeCalibratedMatchCoins({
-    won: params.won,
-    entryFee: params.entryFee,
-    shots: params.shots,
-    gameMode: 'quick_match',
-    isBotOpponent: true,
-  });
-  const ratingDelta = params.won ? 14 : -7;
+  const cleanFee = Math.max(0, Math.floor(params.entryFee || 0));
+  const cleanShots = Math.max(0, Math.floor(params.shots || 0));
+  const cleanDuration = Math.max(0, Math.floor(params.duration || 0));
+  const expected = computeMatchRewards(
+    params.won,
+    cleanFee,
+    cleanShots,
+    params.gameMode || 'quick_match',
+    true,
+    base.rankPoints ?? 0,
+    '1v1',
+  );
+  const xpEarned = expected.xpEarned;
+  const ratingDelta = cleanShots > 0 ? (params.won ? 14 : -7) : 0;
   const prevExtras = loadLocalSupabaseExtras(base.uid);
   const nextXp = base.xp + xpEarned;
   const nextLevel = Math.max(1, 1 + Math.floor(nextXp / 150));
-  const stats = applyCompletedMatchToStats(base.stats, {
-    variant: params.gameVariant,
-    isRanked: false,
-    isBotOpponent: true,
-    won: params.won,
-  });
+  const stats =
+    cleanShots > 0
+      ? applyCompletedMatchToStats(base.stats, {
+          variant: params.gameVariant,
+          isRanked: false,
+          isBotOpponent: true,
+          won: params.won,
+        })
+      : base.stats;
 
   let nextCoins = base.coins;
-  let coinsEarned = calibratedEarned;
+  let coinsEarned = 0;
+  let baseCoinsEarned = 0;
+  let betCoinsWon = 0;
   let syncedWallet = false;
 
   if (supabase && isSupabaseSessionActive()) {
     try {
-      const { data, error } = await supabase.rpc('record_quick_ai_match', {
+      const ballMode = params.gameVariant === '9ball' ? '9_ball' : '8_ball';
+      let rpcRes = await supabase.rpc('record_quick_ai_match', {
         p_match_id: params.matchId,
         p_won: params.won,
-        p_stake: Math.max(0, Math.floor(params.entryFee || 0)),
-        p_shots: Math.max(0, Math.floor(params.shots || 0)),
-        p_ball_mode: params.gameVariant === '9ball' ? '9_ball' : '8_ball',
+        p_stake: cleanFee,
+        p_shots: cleanShots,
+        p_ball_mode: ballMode,
+        p_session_id: params.sessionId ?? params.matchId,
+        p_duration: cleanDuration,
       });
-      if (!error && data && typeof data === 'object' && (data as Record<string, unknown>).ok === true) {
-        const rec = data as Record<string, unknown>;
-        if (typeof rec.coins === 'number') {
-          nextCoins = Math.max(0, Math.floor(rec.coins));
-          syncedWallet = true;
-        }
-        if (typeof rec.coins_delta === 'number') {
-          coinsEarned = params.won ? Math.max(0, Math.floor(rec.coins_delta)) : Math.max(0, Math.floor(rec.coins_delta));
+
+      if (rpcRes.error && isMissingColumnOrRpcError(rpcRes.error)) {
+        rpcRes = await supabase.rpc('record_quick_ai_match', {
+          p_match_id: params.matchId,
+          p_won: params.won,
+          p_stake: cleanFee,
+          p_shots: cleanShots,
+          p_ball_mode: ballMode,
+        });
+      }
+
+      if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+        const rec = rpcRes.data as Record<string, unknown>;
+        if (rec.ok === true) {
+          if (typeof rec.coins === 'number') {
+            nextCoins = Math.max(0, Math.floor(rec.coins));
+            syncedWallet = true;
+          }
+          if (typeof rec.bet_pot_won === 'number') {
+            betCoinsWon = Math.max(0, Math.floor(rec.bet_pot_won));
+          }
+          if (typeof rec.base_coins_delta === 'number') {
+            baseCoinsEarned = Math.max(0, Math.floor(rec.base_coins_delta));
+          }
+          if (typeof rec.coins_delta === 'number') {
+            coinsEarned = Math.max(0, Math.floor(rec.coins_delta));
+          } else {
+            coinsEarned = baseCoinsEarned + betCoinsWon;
+          }
+          if (typeof rec.base_coins_delta !== 'number') {
+            baseCoinsEarned = Math.max(0, coinsEarned - betCoinsWon);
+          }
         }
       }
     } catch {
@@ -1121,18 +1227,14 @@ export async function recordQuickAiMatchViaSupabase(params: {
     }
   }
 
-  if (!syncedWallet) {
-    coinsEarned = 0;
-  }
-
   saveLocalSupabaseExtras(base.uid, {
     coinDelta: syncedWallet ? 0 : (prevExtras.coinDelta || 0),
     xp: nextXp,
     level: nextLevel,
     rating: Math.max(400, base.rating + ratingDelta),
-    wins: base.wins + (params.won ? 1 : 0),
-    losses: base.losses + (params.won ? 0 : 1),
-    matches: base.matches + 1,
+    wins: base.wins + (cleanShots > 0 && params.won ? 1 : 0),
+    losses: base.losses + (cleanShots > 0 && !params.won ? 1 : 0),
+    matches: base.matches + (cleanShots > 0 ? 1 : 0),
     stats,
   });
 
@@ -1142,14 +1244,22 @@ export async function recordQuickAiMatchViaSupabase(params: {
     xp: nextXp,
     level: nextLevel,
     rating: Math.max(400, base.rating + ratingDelta),
-    wins: base.wins + (params.won ? 1 : 0),
-    losses: base.losses + (params.won ? 0 : 1),
-    matches: base.matches + 1,
+    wins: base.wins + (cleanShots > 0 && params.won ? 1 : 0),
+    losses: base.losses + (cleanShots > 0 && !params.won ? 1 : 0),
+    matches: base.matches + (cleanShots > 0 ? 1 : 0),
     stats,
     updatedAt: new Date().toISOString(),
   };
 
-  return { ok: true, xpEarned, coinsEarned, ratingDelta, profile: updated };
+  return {
+    ok: true,
+    xpEarned,
+    coinsEarned,
+    baseCoinsEarned,
+    betCoinsWon,
+    ratingDelta,
+    profile: updated,
+  };
 }
 
 export async function settleNonRankedMatchViaSupabase(params: {
@@ -1167,6 +1277,8 @@ export async function settleNonRankedMatchViaSupabase(params: {
   ok: boolean;
   xpEarned?: number;
   coinsEarned?: number;
+  baseCoinsEarned?: number;
+  betCoinsWon?: number;
   ratingDelta?: number;
   profile?: UserProfile;
   error?: string;
@@ -1539,7 +1651,7 @@ export async function settleOnlineMatchViaSupabase(params: {
       p_match_id: params.matchId,
       p_winner_slot: params.winnerSlot,
       p_win_reason: params.winReason,
-      p_shots: Math.max(1, Math.floor(params.shots)),
+      p_shots: Math.max(0, Math.floor(params.shots || 0)),
       p_duration: Math.max(1, Math.floor(params.duration)),
       p_is_bot: params.isBot,
     });

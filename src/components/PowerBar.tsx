@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { audioEngine } from '../services/audio.ts';
 
 interface PowerBarProps {
@@ -16,8 +16,22 @@ export const PowerBar: React.FC<PowerBarProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
+  const pointerIdRef = useRef<number | null>(null);
   const startYRef = useRef(0);
   const lastQuarterRef = useRef(0);
+
+  useEffect(() => {
+    if (disabled && dragging) {
+      draggingReset();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled]);
+
+  const draggingReset = () => {
+    pointerIdRef.current = null;
+    setDragging(false);
+    onPowerChange(0);
+  };
 
   const computePull = (clientY: number) => {
     const track = trackRef.current;
@@ -38,7 +52,12 @@ export const PowerBar: React.FC<PowerBarProps> = ({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (disabled) return;
     audioEngine.unlock();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore unsupported synthetic pointer capture failures
+    }
+    pointerIdRef.current = e.pointerId;
     startYRef.current = e.clientY;
     lastQuarterRef.current = 0;
     setDragging(true);
@@ -47,6 +66,7 @@ export const PowerBar: React.FC<PowerBarProps> = ({
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging || disabled) return;
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return;
     const nextPower = computePull(e.clientY);
     maybePlayQuarterTick(nextPower);
     onPowerChange(nextPower);
@@ -54,10 +74,19 @@ export const PowerBar: React.FC<PowerBarProps> = ({
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragging) return;
+    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return;
+    pointerIdRef.current = null;
     setDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore already released pointer capture
+    }
     const finalPower = computePull(e.clientY);
     onPowerChange(0);
-    if (!disabled && finalPower >= 0.04) {
+    if (e.type !== 'pointercancel' && !disabled && finalPower >= 0.04) {
       onShoot(finalPower);
     }
   };

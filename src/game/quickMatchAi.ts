@@ -150,14 +150,16 @@ export function computeQuickMatchClientSettlement(
   nextProfile: UserProfile;
   xpEarned: number;
   coinsEarned: number;
+  baseCoinsEarned: number;
+  betPotWon: number;
   ratingDelta: number;
 } {
   const safeFee = Math.max(0, Math.min(profile.coins, Math.floor(entryFee)));
-  const rew = computeMatchRewards(won, safeFee, shots, 'quick_match', true);
+  const rew = computeMatchRewards(won, safeFee, Math.max(1, shots), 'quick_match', true, profile.rankPoints);
   const delta = calculateEloDelta(profile.rating, opponentRating, won);
   const progress = applyXpProgress(profile.level, profile.xp, rew.xpEarned);
 
-  // Settle cleanly from pre-match coins: deduct entry stake and award match payout.
+  // Settle cleanly from pre-match coins: deduct entry stake and award base match reward + pot winnings.
   // Quick Match vs AI never changes Ranked RP or ranked stats.
   const nextCoins = Math.max(0, profile.coins - safeFee + rew.coinsEarned);
   const nextProfile: UserProfile = {
@@ -182,6 +184,8 @@ export function computeQuickMatchClientSettlement(
     nextProfile,
     xpEarned: rew.xpEarned,
     coinsEarned: rew.coinsEarned,
+    baseCoinsEarned: rew.baseCoinsEarned,
+    betPotWon: rew.betPotWon,
     ratingDelta: delta,
   };
 }

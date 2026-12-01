@@ -1,3 +1,6 @@
+import { getRankFromPoints } from './rank.ts';
+import type { MatchFormat, RankTier } from './types.ts';
+
 export function calculateEloDelta(
   playerRating: number,
   opponentRating: number,
@@ -33,44 +36,106 @@ export interface CalibratedCoinRewardInput {
   shots: number;
   gameMode: 'practice' | 'quick_match' | 'private_room' | 'online_ranked';
   isBotOpponent?: boolean;
+  rankPoints?: number;
+  matchFormat?: MatchFormat;
+  aborted?: boolean;
 }
 
+export interface CalibratedMatchBreakdown {
+  baseCoinsEarned: number;
+  betPotWon: number;
+  totalCoinsEarned: number;
+  xpEarned: number;
+}
+
+const RANKED_TIER_COIN_BONUS: Record<RankTier, number> = {
+  Silver: 0,
+  Gold: 150,
+  Platinum: 300,
+  Diamond: 500,
+  Master: 750,
+  Grandmaster: 1000,
+};
+
 /**
- * Calibrated match coin payouts designed for the 5,000–500,000 Shop economy.
- * Keeps progression rewarding across Practice, Quick Match, Private Room & Ranked
- * without altering existing player wallets.
+ * Calibrated match coin breakdown separating base match activity reward
+ * from escrowed stake pot winnings:
+ * - Aborted / 0-shot matches: 0 base coins
+ * - Normal completed matches (Practice, Quick Match, Friend Match): 200–1,000 coins
+ * - Ranked completed matches: 1,000–2,900+ coins scaled by tier & shots
+ * - Escrowed Bet Pot: 2x stake (1v1) or 4x stake (2v2) on victory, strictly additive
  */
-export function computeCalibratedMatchCoins({
+export function computeCalibratedMatchBreakdown({
   won,
   entryFee,
   shots,
   gameMode,
   isBotOpponent = false,
-}: CalibratedCoinRewardInput): number {
+  rankPoints = 0,
+  matchFormat = '1v1',
+  aborted = false,
+}: CalibratedCoinRewardInput): CalibratedMatchBreakdown {
   const cleanEntry = Math.max(0, Math.floor(entryFee || 0));
-  const skillBonus = Math.min(180, Math.max(0, Math.floor(shots || 0)) * 12);
+  const safeShots = Math.max(0, Math.floor(shots || 0));
+  const potMultiplier = matchFormat === '2v2' ? 4 : 2;
+  const betPotWon = won && cleanEntry > 0 && !aborted ? cleanEntry * potMultiplier : 0;
 
-  if (cleanEntry > 0) {
-    return won ? cleanEntry * 2 : 0;
+  if (aborted || safeShots <= 0) {
+    return {
+      baseCoinsEarned: 0,
+      betPotWon: 0,
+      totalCoinsEarned: 0,
+      xpEarned: 0,
+    };
   }
+
+  let baseCoinsEarned = 0;
 
   if (gameMode === 'online_ranked') {
+    const tier = getRankFromPoints(Math.max(0, Math.floor(rankPoints || 0))).tier;
+    const tierBonus = RANKED_TIER_COIN_BONUS[tier] ?? 0;
     if (won) {
-      return (isBotOpponent ? 750 : 1200) + skillBonus;
+      const shotBonus = Math.min(300, safeShots * 20);
+      baseCoinsEarned = (isBotOpponent ? 1400 : 1600) + tierBonus + shotBonus;
+    } else {
+      const shotBonus = Math.min(200, safeShots * 10);
+      baseCoinsEarned = 1000 + Math.round(tierBonus * 0.4) + shotBonus;
     }
-    return isBotOpponent ? 180 : 300;
+  } else if (gameMode === 'private_room') {
+    if (won) {
+      baseCoinsEarned = 800 + Math.min(200, safeShots * 15);
+    } else {
+      baseCoinsEarned = 250 + Math.min(150, safeShots * 10);
+    }
+  } else if (gameMode === 'quick_match') {
+    if (won) {
+      baseCoinsEarned = (isBotOpponent ? 650 : 800) + Math.min(200, safeShots * 15);
+    } else {
+      baseCoinsEarned = 220 + Math.min(130, safeShots * 10);
+    }
+  } else {
+    // Practice / vs AI
+    if (won) {
+      baseCoinsEarned = 550 + Math.min(200, safeShots * 15);
+    } else {
+      baseCoinsEarned = 200 + Math.min(100, safeShots * 8);
+    }
   }
 
-  if (gameMode === 'quick_match') {
-    return won ? (isBotOpponent ? 550 : 850) + Math.round(skillBonus * 0.6) : 140;
-  }
+  const xpEarned = won
+    ? 80 + Math.min(75, safeShots * 5)
+    : 30 + Math.min(30, safeShots * 3);
 
-  if (gameMode === 'private_room') {
-    return won ? 650 : 150;
-  }
+  return {
+    baseCoinsEarned,
+    betPotWon,
+    totalCoinsEarned: baseCoinsEarned + betPotWon,
+    xpEarned,
+  };
+}
 
-  // Practice / vs AI
-  return won ? 450 + Math.round(skillBonus * 0.5) : 120;
+export function computeCalibratedMatchCoins(input: CalibratedCoinRewardInput): number {
+  return computeCalibratedMatchBreakdown(input).totalCoinsEarned;
 }
 
 export function computeMatchRewards(
@@ -79,24 +144,29 @@ export function computeMatchRewards(
   shots: number,
   gameMode: CalibratedCoinRewardInput['gameMode'] = 'practice',
   isBotOpponent: boolean = false,
-): { coinsEarned: number; xpEarned: number } {
-  const coinsEarned = computeCalibratedMatchCoins({
+  rankPoints: number = 0,
+  matchFormat: MatchFormat = '1v1',
+  aborted: boolean = false,
+): {
+  coinsEarned: number;
+  baseCoinsEarned: number;
+  betPotWon: number;
+  xpEarned: number;
+} {
+  const breakdown = computeCalibratedMatchBreakdown({
     won,
     entryFee,
     shots,
     gameMode,
     isBotOpponent,
+    rankPoints,
+    matchFormat,
+    aborted,
   });
-  if (won) {
-    const skillXpBonus = Math.min(75, shots * 5);
-    return {
-      coinsEarned,
-      xpEarned: 80 + skillXpBonus,
-    };
-  }
   return {
-    coinsEarned,
-    xpEarned: 30 + Math.min(30, shots * 3),
+    coinsEarned: breakdown.totalCoinsEarned,
+    baseCoinsEarned: breakdown.baseCoinsEarned,
+    betPotWon: breakdown.betPotWon,
+    xpEarned: breakdown.xpEarned,
   };
 }
-

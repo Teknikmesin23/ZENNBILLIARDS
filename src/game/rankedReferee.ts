@@ -82,19 +82,73 @@ export function buildRefereeActionPayload(
     if (!params.shot) {
       throw new Error('Ranked referee "shot" action requires shot parameters.');
     }
-    base.angle = params.shot.angle;
-    base.power = params.shot.power;
-    base.spinX = params.shot.spinX;
-    base.spinY = params.shot.spinY;
-    if (params.shot.cueBallPos) {
-      base.cueBallPos = {
-        x: params.shot.cueBallPos.x,
-        y: params.shot.cueBallPos.y,
-      };
+    const safeAngle = Number.isFinite(params.shot.angle) ? params.shot.angle : 0;
+    const safePower = Math.max(0.02, Math.min(1, Number.isFinite(params.shot.power) ? params.shot.power : 0.25));
+    const safeSpinX = Math.max(-1, Math.min(1, Number.isFinite(params.shot.spinX) ? params.shot.spinX : 0));
+    const safeSpinY = Math.max(-1, Math.min(1, Number.isFinite(params.shot.spinY) ? params.shot.spinY : 0));
+    const safeCueBallPos =
+      params.shot.cueBallPos &&
+      Number.isFinite(params.shot.cueBallPos.x) &&
+      Number.isFinite(params.shot.cueBallPos.y)
+        ? {
+            x: params.shot.cueBallPos.x,
+            y: params.shot.cueBallPos.y,
+          }
+        : undefined;
+
+    const shotPayload: RankedRefereeShotPayload = {
+      angle: safeAngle,
+      power: safePower,
+      spinX: safeSpinX,
+      spinY: safeSpinY,
+      ...(safeCueBallPos ? { cueBallPos: safeCueBallPos } : {}),
+    };
+
+    // ranked-referee v2 expects { shot: { angle, power, spinX, spinY, cueBallPos? } };
+    // preserve top-level fields for full backward compatibility across deployments.
+    base.shot = shotPayload;
+    base.angle = shotPayload.angle;
+    base.power = shotPayload.power;
+    base.spinX = shotPayload.spinX;
+    base.spinY = shotPayload.spinY;
+    if (safeCueBallPos) {
+      base.cueBallPos = safeCueBallPos;
     }
   }
 
   return base;
+}
+
+export function extractShotInputFromRefereeAction(
+  lastAction: Record<string, unknown> | null | undefined,
+): RankedRefereeShotPayload | null {
+  if (!lastAction || typeof lastAction !== 'object') return null;
+  const nested =
+    lastAction.shot && typeof lastAction.shot === 'object'
+      ? (lastAction.shot as Record<string, unknown>)
+      : lastAction;
+  const angle = Number(nested.angle);
+  const power = Number(nested.power);
+  if (!Number.isFinite(angle) || !Number.isFinite(power) || power <= 0) {
+    return null;
+  }
+  const spinXRaw = Number(nested.spinX ?? 0);
+  const spinYRaw = Number(nested.spinY ?? 0);
+  const rawPos =
+    nested.cueBallPos && typeof nested.cueBallPos === 'object'
+      ? (nested.cueBallPos as Record<string, unknown>)
+      : lastAction.cueBallPos && typeof lastAction.cueBallPos === 'object'
+        ? (lastAction.cueBallPos as Record<string, unknown>)
+        : null;
+  const px = rawPos ? Number(rawPos.x) : NaN;
+  const py = rawPos ? Number(rawPos.y) : NaN;
+  return {
+    angle,
+    power: Math.max(0.02, Math.min(1, power)),
+    spinX: Number.isFinite(spinXRaw) ? Math.max(-1, Math.min(1, spinXRaw)) : 0,
+    spinY: Number.isFinite(spinYRaw) ? Math.max(-1, Math.min(1, spinYRaw)) : 0,
+    ...(Number.isFinite(px) && Number.isFinite(py) ? { cueBallPos: { x: px, y: py } } : {}),
+  };
 }
 
 export function parseRankedRefereeResponse(

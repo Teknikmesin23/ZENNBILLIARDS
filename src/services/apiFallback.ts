@@ -4,9 +4,10 @@ import {
   resolveEquippedBackground,
   STARTER_BACKGROUND_ID,
 } from '../game/backgrounds.ts';
-import { DAILY_REWARD_SCHEDULE, DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
+import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
+import { evaluateDailyRewardClaim } from '../game/dailyReward.ts';
 import { generateRandomPlayerId, isFormattedNineDigitPlayerId } from '../game/playerId.ts';
 import { applyClaimTierReward, normalizeClaimedTierRewards, normalizePlayerStats } from '../game/rank.ts';
 import type { RankTier, UserProfile, UserSettings } from '../game/types.ts';
@@ -214,26 +215,32 @@ export function applyLocalDailyReward(profile: UserProfile): {
   ok: true;
   rewardCoins: number;
   streak: number;
+  streakReset: boolean;
   profile: UserProfile;
 } | { ok: false; error: string } {
-  const today = new Date().toISOString().slice(0, 10);
-  if (profile.lastDailyClaim === today) {
-    return { ok: false, error: 'Already claimed today' };
+  const evalRes = evaluateDailyRewardClaim(profile.lastDailyClaim, profile.dailyStreak);
+  if (evalRes.alreadyClaimed || !evalRes.canClaim) {
+    return { ok: false, error: 'Already claimed today (Asia/Makassar)' };
   }
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-  const nextStreak = profile.lastDailyClaim === yesterday ? profile.dailyStreak + 1 : 1;
-  const rewardCoins = DAILY_REWARD_SCHEDULE[(nextStreak - 1) % DAILY_REWARD_SCHEDULE.length];
+  const nextStreak = evalRes.nextStreak;
+  const rewardCoins = evalRes.nextRewardCoins;
   const updated: UserProfile = {
     ...profile,
     coins: profile.coins + rewardCoins,
     dailyStreak: nextStreak,
-    lastDailyClaim: today,
+    lastDailyClaim: evalRes.todayKey,
     updatedAt: new Date().toISOString(),
   };
   if (profile.uid.startsWith('local_guest_')) {
     saveStoredLocalGuestProfile(updated);
   }
-  return { ok: true, rewardCoins, streak: nextStreak, profile: updated };
+  return {
+    ok: true,
+    rewardCoins,
+    streak: nextStreak,
+    streakReset: evalRes.streakReset,
+    profile: updated,
+  };
 }
 
 export function applyLocalShopPurchase(

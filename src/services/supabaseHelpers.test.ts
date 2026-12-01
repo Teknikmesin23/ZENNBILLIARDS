@@ -289,4 +289,65 @@ test('starter state, background equip, shop, daily, and tier reward RPC parsers 
   assert.equal(dailyOk.coins, 20000);
 });
 
+test('authoritative walletCoins ignores stale coinDelta and settlement/daily parsers preserve breakdown fields', () => {
+  const mapped = mapProfileRowToUserProfile(
+    {
+      user_id: '55555555-5555-5555-5555-555555555555',
+      display_name: 'RealWalletUser',
+      daily_streak: 31,
+      last_daily_claim: '2026-12-01',
+    },
+    '',
+    {
+      walletCoins: 42000,
+      extras: {
+        coinDelta: 999999,
+        dailyStreak: 2,
+        lastDailyClaim: '2026-11-01',
+      },
+    },
+  );
+  assert.equal(mapped.coins, 42000);
+  assert.equal(mapped.dailyStreak, 31);
+  assert.equal(mapped.lastDailyClaim, '2026-12-01');
+
+  const settledWithPot = parseOnlineMatchSettlementPayload({
+    ok: true,
+    server_verified: true,
+    rank_points: 1400,
+    rank_points_delta: 28,
+    coins: 24500,
+    coins_delta: 3900,
+    base_coins_delta: 1900,
+    bet_pot_won: 2000,
+  });
+  assert.equal(settledWithPot.ok, true);
+  assert.equal(settledWithPot.coinsDelta, 3900);
+  assert.equal(settledWithPot.baseCoinsDelta, 1900);
+  assert.equal(settledWithPot.betPotWon, 2000);
+
+  const day31Daily = parseDailyRewardPayload({
+    ok: true,
+    reward_coins: 35000,
+    streak: 31,
+    streak_reset: false,
+    last_daily_claim: '2026-12-01',
+    coins: 77000,
+  });
+  assert.equal(day31Daily.rewardCoins, 35000);
+  assert.equal(day31Daily.streak, 31);
+  assert.equal(day31Daily.streakReset, false);
+
+  const resetDaily = parseDailyRewardPayload({
+    ok: true,
+    streak: 1,
+    streak_reset: true,
+    last_daily_claim: '2026-12-01',
+    coins: 20000,
+  });
+  assert.equal(resetDaily.rewardCoins, 5000);
+  assert.equal(resetDaily.streakReset, true);
+});
+
+
 

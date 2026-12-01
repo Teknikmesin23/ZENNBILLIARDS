@@ -110,6 +110,7 @@ import {
   useFullscreenState,
   useViewportPlayLayout,
 } from '../services/fullscreen.ts';
+import { computeCenteredTableHudGeometry } from '../game/viewportLayout.ts';
 import { t } from '../services/i18n.ts';
 import { BilliardCanvas } from './BilliardCanvas.tsx';
 import { MatchmakingSpinStage } from './MatchmakingSpinStage.tsx';
@@ -262,12 +263,42 @@ export const GameView: React.FC<GameViewProps> = ({
   const practiceStartMsRef = useRef(practiceStartMs);
   practiceStartMsRef.current = practiceStartMs;
   const gameRootRef = useRef<HTMLDivElement>(null);
+  const hudLeftRef = useRef<HTMLDivElement>(null);
+  const hudRightRef = useRef<HTMLDivElement>(null);
+  const [tableBounds, setTableBounds] = useState<{
+    left: number;
+    width: number;
+    rootWidth: number;
+  } | null>(null);
+  const [hudEdgeWidths, setHudEdgeWidths] = useState<{ left: number; right: number }>({
+    left: 48,
+    right: 260,
+  });
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [controlsGuideOpen, setControlsGuideOpen] = useState(false);
   const [matchSettingsOpen, setMatchSettingsOpen] = useState(false);
   const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
   const layoutMode = useViewportPlayLayout();
   const { isFullscreen, toggleFullscreen, canToggleFullscreen } = useFullscreenState(gameRootRef);
+
+  const handleTableBoundsChange = useCallback(
+    (bounds: { left: number; top: number; width: number; height: number }) => {
+      const rootRect = gameRootRef.current?.getBoundingClientRect();
+      if (!rootRect || rootRect.width <= 0) return;
+      const relLeft = Math.max(0, Math.round(bounds.left - rootRect.left));
+      const w = Math.round(bounds.width);
+      const rw = Math.round(rootRect.width);
+      setTableBounds((prev) =>
+        prev &&
+        Math.abs(prev.left - relLeft) < 2 &&
+        Math.abs(prev.width - w) < 2 &&
+        Math.abs(prev.rootWidth - rw) < 2
+          ? prev
+          : { left: relLeft, width: w, rootWidth: rw },
+      );
+    },
+    [],
+  );
 
   // 30s turn countdown & AI educational strategy preview
   const [turnDeadlineAt, setTurnDeadlineAt] = useState<number | null>(() => {
@@ -3135,11 +3166,22 @@ export const GameView: React.FC<GameViewProps> = ({
       ? rules.targetBallNumber ?? getLowestObjectBallNumber(ballsRef.current)
       : null;
 
-  const renderRemainingBalls = (suit: BallSuit, isSlotTurn: boolean, compact = false) => {
-    const ballSizeCls = compact ? 'w-2.5 h-2.5 text-[6px]' : 'w-3.5 h-3.5 text-[8px]';
-    const wrapCls = compact
-      ? 'flex items-center gap-0.5 bg-black/50 px-1.5 py-0.5 rounded-full border border-white/10'
-      : 'flex items-center gap-1 bg-black/55 px-2 py-1 rounded-full border border-white/15';
+  const renderRemainingBalls = (
+    suit: BallSuit,
+    isSlotTurn: boolean,
+    compact = false,
+    ultraCompact = false,
+  ) => {
+    const ballSizeCls = ultraCompact
+      ? 'w-2 h-2 text-[5px]'
+      : compact
+        ? 'w-2.5 h-2.5 text-[6px]'
+        : 'w-3.5 h-3.5 text-[8px]';
+    const wrapCls = ultraCompact
+      ? 'flex items-center gap-[2px] bg-black/50 px-1 py-0.5 rounded-full border border-white/10 max-w-full overflow-hidden'
+      : compact
+        ? 'flex items-center gap-0.5 bg-black/50 px-1.5 py-0.5 rounded-full border border-white/10 max-w-full overflow-hidden'
+        : 'flex items-center gap-1 bg-black/55 px-2 py-1 rounded-full border border-white/15';
 
     if (activeVariant === '9ball') {
       const remaining9 = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
@@ -3351,6 +3393,48 @@ export const GameView: React.FC<GameViewProps> = ({
   const bindings = normalizeKeyBindings(settings.keyBindings);
   const isMobileLandscape = layoutMode === 'mobile-landscape';
   const isMobilePortrait = layoutMode === 'mobile-portrait';
+
+  useEffect(() => {
+    const measureEdges = () => {
+      const rootRect = gameRootRef.current?.getBoundingClientRect();
+      if (!rootRect || rootRect.width <= 0) return;
+      const leftRect = hudLeftRef.current?.getBoundingClientRect();
+      const rightRect = hudRightRef.current?.getBoundingClientRect();
+      const lw = leftRect ? Math.max(0, Math.round(leftRect.right - rootRect.left)) : 0;
+      const rw = rightRect ? Math.max(0, Math.round(rootRect.right - rightRect.left)) : 0;
+      if (lw <= 0 && rw <= 0) return;
+      setHudEdgeWidths((prev) =>
+        Math.abs(prev.left - lw) < 2 && Math.abs(prev.right - rw) < 2
+          ? prev
+          : { left: lw, right: rw },
+      );
+    };
+    const raf = requestAnimationFrame(measureEdges);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureEdges) : null;
+    if (ro) {
+      if (hudLeftRef.current) ro.observe(hudLeftRef.current);
+      if (hudRightRef.current) ro.observe(hudRightRef.current);
+      if (gameRootRef.current) ro.observe(gameRootRef.current);
+    }
+    window.addEventListener('resize', measureEdges);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', measureEdges);
+    };
+  }, [layoutMode, isOnline, subMode, canToggleFullscreen, isFullscreen]);
+
+  const fallbackRootW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const centeredHudGeom = computeCenteredTableHudGeometry({
+    containerWidth: tableBounds?.rootWidth || fallbackRootW,
+    tableLeft: tableBounds?.left ?? 0,
+    tableWidth: tableBounds?.width ?? 0,
+    leftEdgeWidth: hudEdgeWidths.left,
+    rightEdgeWidth: hudEdgeWidths.right,
+    layoutMode,
+    is2v2,
+  });
+
   const activeCueItem = SHOP_CATALOG.find((item) => item.id === activeCueId);
   const activeCueLabel = activeCueItem?.name || 'Cue';
   const pARank = getRankFromPoints(pAInfo.rankPoints ?? profile.rankPoints ?? 0);
@@ -3615,6 +3699,304 @@ export const GameView: React.FC<GameViewProps> = ({
     );
   };
 
+  const renderCenteredPlayerBar = (compact: boolean, showTurnRowInCenter: boolean) => {
+    const isTeamATurn = rules.currentTurn === 'A';
+    const isTeamBTurn = rules.currentTurn === 'B';
+    const compactStatusText =
+      rules.ballInHand && !timeoutFlash && !rules.foulReason
+        ? lang === 'id'
+          ? 'Ball in Hand'
+          : 'Ball in Hand'
+        : activeStatusBanner;
+    const avatarSize = compact ? 'sm' : is2v2 ? 'sm' : 'md';
+    const levelA = activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level;
+    const levelB = activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level;
+    const isPortraitStackedCenter = !showTurnRowInCenter;
+
+    return (
+      <div
+        data-testid="centered-player-profile-hud"
+        style={{ width: `${centeredHudGeom.barWidth}px` }}
+        className={`grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch shrink-0 ${
+          compact ? (isPortraitStackedCenter ? 'gap-1' : 'gap-1.5') : 'gap-2.5'
+        }`}
+      >
+        {/* Symmetrical Left Card: Player 1 / Team A (info right-aligned, avatar anchored to center) */}
+        <div
+          data-testid="team-a-hud"
+          data-active-turn={isTeamATurn ? 'true' : 'false'}
+          className={`flex items-center justify-end min-w-0 h-full border transition-all overflow-hidden ${
+            compact
+              ? isPortraitStackedCenter
+                ? 'gap-1 px-1.5 py-1 rounded-xl'
+                : 'gap-1.5 px-2 py-1 rounded-xl'
+              : 'gap-2.5 px-3 py-1 rounded-2xl'
+          } ${
+            isTeamATurn
+              ? 'bg-gradient-to-r from-[#241d11] via-[#171621] to-[#11131b] border-amber-400/85 shadow-[0_0_18px_rgba(251,191,36,0.22),inset_0_1px_0_rgba(255,255,255,0.12)] animate-turn-spotlight'
+              : 'bg-[#0e111a]/95 border-white/15 opacity-85'
+          }`}
+        >
+          <div className="flex flex-col items-end justify-center gap-0.5 min-w-0 flex-1">
+            <div className="flex items-center justify-end gap-1 min-w-0 w-full">
+              {!isPortraitStackedCenter && (
+                <RankShieldIcon
+                  tier={pARank.tier}
+                  className={compact ? 'w-2.5 h-2.5 shrink-0' : 'w-3.5 h-3.5 shrink-0'}
+                />
+              )}
+              <span
+                className={`inline-flex items-center gap-0.5 rounded bg-amber-400/15 border border-amber-300/35 font-mono-tabular font-black text-amber-300 shrink-0 ${
+                  compact ? 'px-1 py-0 text-[8px]' : 'px-1.5 py-0.5 text-[9px]'
+                }`}
+              >
+                <Star className={compact ? 'w-2 h-2 fill-amber-400 text-amber-400' : 'w-2.5 h-2.5 fill-amber-400 text-amber-400'} />
+                <span>{levelA}</span>
+              </span>
+              <span
+                className={`font-display font-bold text-[#f8f5ee] truncate text-right leading-tight ${
+                  compact ? 'text-[10.5px]' : 'text-xs tracking-wide'
+                }`}
+              >
+                {teamACaption}
+              </span>
+            </div>
+            <div className="flex justify-end w-full">
+              {renderRemainingBalls(rules.groupA, isTeamATurn, compact, isPortraitStackedCenter)}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {is2v2 ? (
+              <>
+                <div className={activeSeatIndex === 0 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                  <PlayerAvatar
+                    avatarId={pAInfo.avatar}
+                    customAvatarUrl={pAInfo.customAvatarUrl}
+                    frameId={pAInfo.frame}
+                    username={pAInfo.username}
+                    size={avatarSize}
+                  />
+                </div>
+                {pA2Info && (
+                  <div className={activeSeatIndex === 2 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                    <PlayerAvatar
+                      avatarId={pA2Info.avatar}
+                      customAvatarUrl={pA2Info.customAvatarUrl}
+                      frameId={pA2Info.frame}
+                      username={pA2Info.username}
+                      size={avatarSize}
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <PlayerAvatar
+                avatarId={pAInfo.avatar}
+                customAvatarUrl={pAInfo.customAvatarUrl}
+                frameId={pAInfo.frame}
+                username={pAInfo.username}
+                size={avatarSize}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Center Pod: Match Info (Mode/Pot + Timer + SYNC + Turn Status) */}
+        <div
+          data-testid="center-match-info"
+          className={`flex flex-col items-center justify-center text-center shrink-0 bg-gradient-to-b from-[#171a27] to-[#0d0f16] border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45)] ${
+            compact
+              ? isPortraitStackedCenter
+                ? 'px-1.5 py-0.5 rounded-xl gap-0.5'
+                : 'px-2 py-0.5 rounded-xl gap-0.5'
+              : 'px-3 py-1 rounded-2xl gap-0.5'
+          }`}
+        >
+          <div className={`flex items-center justify-center ${isPortraitStackedCenter ? 'flex-col gap-0.5' : 'gap-1'}`}>
+            <div
+              className={`flex items-center gap-1 text-amber-300 shrink-0 ${
+                compact ? '' : 'px-1.5 py-0.5 rounded-lg bg-amber-400/12 border border-amber-400/30'
+              }`}
+            >
+              <Coins className={compact ? 'w-2.5 h-2.5 text-amber-400 shrink-0' : 'w-3.5 h-3.5 text-amber-400 shrink-0'} />
+              <span
+                className={`font-mono-tabular font-black text-[#f8f5ee] whitespace-nowrap ${
+                  compact ? (isPortraitStackedCenter ? 'text-[9px]' : 'text-[10px]') : 'text-[11px] tracking-wide'
+                }`}
+              >
+                {gameModeBadgeLabel}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-center gap-1">
+              {subMode !== 'solo' && rules.phase !== 'gameover' && (
+                <div
+                  data-testid="turn-timer"
+                  aria-label={t(lang, 'turnTimer')}
+                  className={`flex items-center gap-0.5 rounded font-mono-tabular font-black shrink-0 ${
+                    compact ? 'px-1 py-0 text-[9.5px]' : 'px-1.5 py-0.5 text-[11px] rounded-md border'
+                  } ${
+                    secondsLeft <= 5
+                      ? 'bg-red-700 border-red-300 text-white animate-pulse'
+                      : secondsLeft <= 10
+                        ? 'bg-amber-400 border-amber-200 text-zinc-950'
+                        : 'bg-white/[0.08] border-white/15 text-zinc-100'
+                  }`}
+                >
+                  <Clock className={compact ? 'w-2.5 h-2.5 shrink-0' : 'w-3 h-3 shrink-0'} />
+                  <span>{simulating ? '..' : `${secondsLeft}s`}</span>
+                </div>
+              )}
+
+              {isOnline && (
+                <div
+                  data-testid="online-signal-badge"
+                  title={
+                    isOnlineRanked
+                      ? t(lang, 'rankedRefereeBadge')
+                      : onlineMatch?.realtimeSync
+                        ? 'Live Cloud Sync'
+                        : isOnlineBotMatch
+                          ? 'Calibrated Arena Bot'
+                          : 'Supabase Match'
+                  }
+                  className={`flex items-center gap-1 rounded bg-black/40 border border-white/10 font-mono-tabular font-bold text-zinc-200 shrink-0 ${
+                    compact ? 'px-1 py-0 text-[7.5px]' : 'px-1.5 py-0.5 text-[9.5px] rounded-md'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isOnlineRanked
+                        ? rankedSyncing
+                          ? 'bg-sky-400 animate-pulse'
+                          : 'bg-emerald-400'
+                        : onlineMatch?.realtimeSync
+                          ? 'bg-emerald-400'
+                          : 'bg-amber-400'
+                    }`}
+                  />
+                  <span>
+                    {isOnlineRanked ? (compact ? 'REF' : 'REF V2') : onlineMatch?.realtimeSync ? 'SYNC' : 'BOT'}
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {showTurnRowInCenter && (
+            <div
+              data-testid="turn-indicator"
+              className={`font-bold truncate leading-none ${
+                compact ? 'text-[9px] max-w-[145px]' : 'text-[10.5px] max-w-[235px] tracking-wide'
+              } ${
+                timeoutFlash || rules.foulReason
+                  ? 'text-amber-300'
+                  : rules.ballInHand
+                    ? 'text-sky-300'
+                    : 'text-[#e5d5b3]'
+              }`}
+            >
+              {compact ? compactStatusText : activeStatusBanner}
+            </div>
+          )}
+        </div>
+
+        {/* Symmetrical Right Card: Player 2 / Team B (avatar anchored to center, info left-aligned) */}
+        <div
+          data-testid="team-b-hud"
+          data-active-turn={isTeamBTurn ? 'true' : 'false'}
+          className={`flex items-center justify-start min-w-0 h-full border transition-all overflow-hidden ${
+            compact
+              ? isPortraitStackedCenter
+                ? 'gap-1 px-1.5 py-1 rounded-xl'
+                : 'gap-1.5 px-2 py-1 rounded-xl'
+              : 'gap-2.5 px-3 py-1 rounded-2xl'
+          } ${
+            isTeamBTurn
+              ? 'bg-gradient-to-l from-[#241d11] via-[#171621] to-[#11131b] border-amber-400/85 shadow-[0_0_18px_rgba(251,191,36,0.22),inset_0_1px_0_rgba(255,255,255,0.12)] animate-turn-spotlight'
+              : 'bg-[#0e111a]/95 border-white/15 opacity-85'
+          }`}
+        >
+          <div className="flex items-center gap-1 shrink-0">
+            {is2v2 ? (
+              <>
+                <div className={activeSeatIndex === 1 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                  <PlayerAvatar
+                    avatarId={pBInfo.avatar}
+                    customAvatarUrl={pBInfo.customAvatarUrl}
+                    frameId={pBInfo.frame}
+                    username={pBInfo.username}
+                    size={avatarSize}
+                  />
+                </div>
+                {pB2Info && (
+                  <div className={activeSeatIndex === 3 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                    <PlayerAvatar
+                      avatarId={pB2Info.avatar}
+                      customAvatarUrl={pB2Info.customAvatarUrl}
+                      frameId={pB2Info.frame}
+                      username={pB2Info.username}
+                      size={avatarSize}
+                    />
+                  </div>
+                )}
+              </>
+            ) : (
+              <PlayerAvatar
+                avatarId={pBInfo.avatar}
+                customAvatarUrl={pBInfo.customAvatarUrl}
+                frameId={pBInfo.frame}
+                username={pBInfo.username}
+                size={avatarSize}
+              />
+            )}
+          </div>
+
+          <div className="flex flex-col items-start justify-center gap-0.5 min-w-0 flex-1">
+            <div className="flex items-center justify-start gap-1 min-w-0 w-full">
+              <span
+                className={`font-display font-bold text-[#f8f5ee] truncate text-left leading-tight ${
+                  compact ? 'text-[10.5px]' : 'text-xs tracking-wide'
+                }`}
+              >
+                {teamBCaption}
+              </span>
+              {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                <span
+                  data-testid="team-b-bot-badge"
+                  className={`rounded bg-amber-400/15 border border-amber-400/45 font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 uppercase shrink-0 ${
+                    compact ? 'px-1 py-0 text-[7px]' : 'px-1 py-0.5 text-[8.5px]'
+                  }`}
+                >
+                  {!compact && <Bot className="w-2.5 h-2.5" />}
+                  <span>BOT</span>
+                </span>
+              )}
+              <span
+                className={`inline-flex items-center gap-0.5 rounded bg-amber-400/15 border border-amber-300/35 font-mono-tabular font-black text-amber-300 shrink-0 ${
+                  compact ? 'px-1 py-0 text-[8px]' : 'px-1.5 py-0.5 text-[9px]'
+                }`}
+              >
+                <Star className={compact ? 'w-2 h-2 fill-amber-400 text-amber-400' : 'w-2.5 h-2.5 fill-amber-400 text-amber-400'} />
+                <span>{levelB}</span>
+              </span>
+              {!isPortraitStackedCenter && pBRank && (
+                <RankShieldIcon
+                  tier={pBRank.tier}
+                  className={compact ? 'w-2.5 h-2.5 shrink-0' : 'w-3.5 h-3.5 shrink-0'}
+                />
+              )}
+            </div>
+            <div className="flex justify-start w-full">
+              {renderRemainingBalls(rules.groupB, isTeamBTurn, compact, isPortraitStackedCenter)}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div
       ref={gameRootRef}
@@ -3640,14 +4022,13 @@ export const GameView: React.FC<GameViewProps> = ({
         }}
       />
 
-      {/* Responsive Top HUD: Dedicated Mobile-Landscape, Mobile-Portrait, and Desktop Top Bars */}
+      {/* Responsive Top HUD: Table-Centered Symmetrical Player Profile Bar */}
       {isMobileLandscape ? (
         <header
           data-testid="mobile-landscape-hud"
-          className="relative z-20 h-[44px] px-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_8px_20px_rgba(0,0,0,0.72)] flex items-center justify-between gap-1.5 shrink-0 overflow-hidden"
+          className="relative z-20 h-[48px] px-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_8px_20px_rgba(0,0,0,0.72)] flex items-center shrink-0 overflow-hidden"
         >
-          {/* Left: Exit + Compact Player A Plate */}
-          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <div ref={hudLeftRef} className="shrink-0 flex items-center">
             <button
               type="button"
               aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
@@ -3656,139 +4037,19 @@ export const GameView: React.FC<GameViewProps> = ({
             >
               <ArrowLeft className="w-3.5 h-3.5" />
             </button>
-
-            <div
-              data-testid="team-a-hud"
-              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-xl border min-w-0 transition-all ${
-                rules.currentTurn === 'A'
-                  ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
-                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-              }`}
-            >
-              <PlayerAvatar
-                avatarId={pAInfo.avatar}
-                customAvatarUrl={pAInfo.customAvatarUrl}
-                frameId={pAInfo.frame}
-                username={pAInfo.username}
-                size="sm"
-              />
-              <div className="flex flex-col min-w-0">
-                <div className="flex items-center gap-1 min-w-0">
-                  <RankShieldIcon tier={pARank.tier} className="w-2.5 h-2.5 shrink-0" />
-                  <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[84px] sm:max-w-[104px] leading-tight">
-                    {teamACaption}
-                  </span>
-                  <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
-                    LV.{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}
-                  </span>
-                </div>
-                <div className="mt-0.5">{renderRemainingBalls(rules.groupA, rules.currentTurn === 'A', true)}</div>
-              </div>
-            </div>
           </div>
 
-          {/* Center: Single-Pod Match Status + Timer + Turn Indicator */}
-          <div className="flex flex-col items-center justify-center min-w-0 flex-1 px-1">
-            <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#131622] border border-amber-400/25 max-w-full">
-              <div className="flex items-center gap-1 text-amber-300 shrink-0">
-                <Coins className="w-3 h-3 text-amber-400 shrink-0" />
-                <span className="font-mono-tabular font-black text-[10px] text-[#f8f5ee] whitespace-nowrap">
-                  {gameModeBadgeLabel}
-                </span>
-              </div>
-              {subMode !== 'solo' && rules.phase !== 'gameover' && (
-                <div
-                  data-testid="turn-timer"
-                  aria-label={t(lang, 'turnTimer')}
-                  className={`flex items-center gap-0.5 px-1.5 py-0.2 rounded font-mono-tabular font-black text-[10px] shrink-0 ${
-                    secondsLeft <= 5
-                      ? 'bg-red-700 text-white animate-pulse'
-                      : secondsLeft <= 10
-                        ? 'bg-amber-400 text-zinc-950'
-                        : 'bg-white/[0.08] text-zinc-100'
-                  }`}
-                >
-                  <Clock className="w-2.5 h-2.5 shrink-0" />
-                  <span>{simulating ? '..' : `${secondsLeft}s`}</span>
-                </div>
-              )}
-              {isOnline && (
-                <span
-                  data-testid="online-signal-badge"
-                  className="flex items-center gap-1 text-[9px] font-mono-tabular font-bold text-zinc-200 px-0.5 shrink-0"
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      isOnlineRanked
-                        ? rankedSyncing
-                          ? 'bg-sky-400 animate-pulse'
-                          : 'bg-emerald-400'
-                        : onlineMatch?.realtimeSync
-                          ? 'bg-emerald-400'
-                          : 'bg-amber-400'
-                    }`}
-                  />
-                  {isOnlineRanked ? 'REF' : onlineMatch?.realtimeSync ? 'SYNC' : 'BOT'}
-                </span>
-              )}
-            </div>
-            <div
-              data-testid="turn-indicator"
-              className={`text-[9px] font-bold truncate max-w-full leading-none mt-0.5 ${
-                timeoutFlash || rules.foulReason
-                  ? 'text-amber-300'
-                  : rules.ballInHand
-                    ? 'text-sky-300'
-                    : 'text-[#e5d5b3]'
-              }`}
-            >
-              {rules.ballInHand && !timeoutFlash && !rules.foulReason
-                ? lang === 'id'
-                  ? 'Ball in Hand · Geser bola putih'
-                  : 'Ball in Hand'
-                : activeStatusBanner}
-            </div>
-          </div>
+          <div
+            aria-hidden="true"
+            style={{ width: `${8 + centeredHudGeom.leftSpacer}px` }}
+            className="shrink-0"
+          />
 
-          {/* Right: Compact Player B Plate + Essential Secondary Utilities */}
-          <div className="flex items-center justify-end gap-1.5 min-w-0 shrink-0">
-            <div
-              data-testid="team-b-hud"
-              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-xl border min-w-0 transition-all ${
-                rules.currentTurn === 'B'
-                  ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80'
-                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-              }`}
-            >
-              <div className="flex flex-col items-end min-w-0">
-                <div className="flex items-center gap-1 min-w-0">
-                  {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
-                    <span
-                      data-testid="team-b-bot-badge"
-                      className="px-1 rounded bg-amber-400/20 border border-amber-400/45 text-[7px] font-mono-tabular font-black text-amber-300 uppercase shrink-0"
-                    >
-                      BOT
-                    </span>
-                  )}
-                  <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[78px] sm:max-w-[98px] leading-tight">
-                    {teamBCaption}
-                  </span>
-                  <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
-                    LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
-                  </span>
-                  {pBRank && <RankShieldIcon tier={pBRank.tier} className="w-2.5 h-2.5 shrink-0" />}
-                </div>
-                <div className="mt-0.5">{renderRemainingBalls(rules.groupB, rules.currentTurn === 'B', true)}</div>
-              </div>
-              <PlayerAvatar
-                avatarId={pBInfo.avatar}
-                customAvatarUrl={pBInfo.customAvatarUrl}
-                frameId={pBInfo.frame}
-                username={pBInfo.username}
-                size="sm"
-              />
-            </div>
+          {renderCenteredPlayerBar(true, true)}
 
+          <div aria-hidden="true" className="flex-1 min-w-[8px]" />
+
+          <div ref={hudRightRef} className="shrink-0 flex items-center">
             {renderSecondaryUtilityCluster(true)}
           </div>
         </header>
@@ -3797,138 +4058,51 @@ export const GameView: React.FC<GameViewProps> = ({
           data-testid="mobile-portrait-hud"
           className="relative z-20 px-2 py-1.5 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_10px_24px_rgba(0,0,0,0.75)] flex flex-col gap-1.5 shrink-0"
         >
-          {/* Row 1: Balanced Side-by-Side Player Plates */}
-          <div className="flex items-center gap-1.5 min-w-0">
-            <button
-              type="button"
-              aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
-              onClick={handleExitMatch}
-              className="w-8 h-8 rounded-xl neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
+          {/* Row 1: Exit + Centered Turn Status + Compact Utilities */}
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div ref={hudLeftRef} className="shrink-0 flex items-center">
+              <button
+                type="button"
+                aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
+                onClick={handleExitMatch}
+                className="w-8 h-8 rounded-xl neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            </div>
+
+            <span
+              data-testid="turn-indicator"
+              className={`text-[11px] font-bold truncate text-center flex-1 min-w-0 ${
+                timeoutFlash || rules.foulReason
+                  ? 'text-amber-300'
+                  : rules.ballInHand
+                    ? 'text-sky-300'
+                    : 'text-[#e5d5b3]'
+              }`}
             >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
+              {rules.ballInHand && !timeoutFlash && !rules.foulReason
+                ? 'Ball in Hand'
+                : activeStatusBanner}
+            </span>
 
-            <div className="grid grid-cols-2 gap-1.5 flex-1 min-w-0">
-              <div
-                data-testid="team-a-hud"
-                className={`flex items-center gap-1.5 px-2 py-1 rounded-xl border min-w-0 transition-all ${
-                  rules.currentTurn === 'A'
-                    ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
-                    : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-                }`}
-              >
-                <PlayerAvatar
-                  avatarId={pAInfo.avatar}
-                  customAvatarUrl={pAInfo.customAvatarUrl}
-                  frameId={pAInfo.frame}
-                  username={pAInfo.username}
-                  size="sm"
-                />
-                <div className="flex flex-col min-w-0 flex-1">
-                  <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate leading-tight">
-                    {teamACaption}
-                  </span>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <RankShieldIcon tier={pARank.tier} className="w-2.5 h-2.5 shrink-0" />
-                    <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
-                      LV.{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}
-                    </span>
-                  </div>
-                  <div className="mt-1">{renderRemainingBalls(rules.groupA, rules.currentTurn === 'A', true)}</div>
-                </div>
-              </div>
-
-              <div
-                data-testid="team-b-hud"
-                className={`flex items-center justify-end gap-1.5 px-2 py-1 rounded-xl border min-w-0 transition-all ${
-                  rules.currentTurn === 'B'
-                    ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80'
-                    : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-                }`}
-              >
-                <div className="flex flex-col items-end min-w-0 flex-1">
-                  <div className="flex items-center justify-end gap-1 w-full min-w-0">
-                    {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
-                      <span
-                        data-testid="team-b-bot-badge"
-                        className="px-1 rounded bg-amber-400/20 border border-amber-400/45 text-[7px] font-mono-tabular font-black text-amber-300 uppercase shrink-0"
-                      >
-                        BOT
-                      </span>
-                    )}
-                    <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate leading-tight">
-                      {teamBCaption}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
-                      LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
-                    </span>
-                    {pBRank && <RankShieldIcon tier={pBRank.tier} className="w-2.5 h-2.5 shrink-0" />}
-                  </div>
-                  <div className="mt-1 flex justify-end">
-                    {renderRemainingBalls(rules.groupB, rules.currentTurn === 'B', true)}
-                  </div>
-                </div>
-                <PlayerAvatar
-                  avatarId={pBInfo.avatar}
-                  customAvatarUrl={pBInfo.customAvatarUrl}
-                  frameId={pBInfo.frame}
-                  username={pBInfo.username}
-                  size="sm"
-                />
-              </div>
+            <div ref={hudRightRef} className="shrink-0 flex items-center">
+              {renderSecondaryUtilityCluster(true)}
             </div>
           </div>
 
-          {/* Row 2: Match Info + Turn Indicator + Compact Secondary Dock */}
-          <div className="flex items-center justify-between gap-1.5 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0 flex-1">
-              <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#131622] border border-amber-400/20 shrink-0">
-                <Coins className="w-3 h-3 text-amber-400 shrink-0" />
-                <span className="font-mono-tabular font-black text-[10px] text-[#f8f5ee]">
-                  {gameModeBadgeLabel}
-                </span>
-                {subMode !== 'solo' && rules.phase !== 'gameover' && (
-                  <span
-                    data-testid="turn-timer"
-                    aria-label={t(lang, 'turnTimer')}
-                    className={`ml-0.5 px-1.5 py-0.2 rounded font-mono-tabular font-black text-[10px] ${
-                      secondsLeft <= 5
-                        ? 'bg-red-700 text-white animate-pulse'
-                        : secondsLeft <= 10
-                          ? 'bg-amber-400 text-zinc-950'
-                          : 'bg-white/[0.08] text-zinc-100'
-                    }`}
-                  >
-                    {simulating ? '..' : `${secondsLeft}s`}
-                  </span>
-                )}
-              </div>
-              <span
-                data-testid="turn-indicator"
-                className={`text-[10px] font-bold truncate ${
-                  timeoutFlash || rules.foulReason
-                    ? 'text-amber-300'
-                    : rules.ballInHand
-                      ? 'text-sky-300'
-                      : 'text-[#e5d5b3]'
-                }`}
-              >
-                {rules.ballInHand && !timeoutFlash && !rules.foulReason
-                  ? 'Ball in Hand'
-                  : activeStatusBanner}
-              </span>
-            </div>
-
-            {renderSecondaryUtilityCluster(true)}
+          {/* Row 2: Symmetrical Table-Aligned Player Profile Bar */}
+          <div className="w-full flex items-center justify-center">
+            {renderCenteredPlayerBar(true, false)}
           </div>
         </header>
       ) : (
-        /* Modern Luxury Mafia Broadcast Top HUD (Desktop) */
-        <header className="relative z-20 px-5 py-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_12px_32px_rgba(0,0,0,0.78),inset_0_-1px_0_rgba(251,191,36,0.12)] flex items-center justify-between gap-2 shrink-0">
-          {/* Left Zone: Exit Button + Team A Mafia Player Plate */}
-          <div className="flex items-center gap-3 min-w-0 flex-1">
+        /* Modern Luxury Mafia Broadcast Top HUD (Desktop: Table-Centered Symmetrical Bar) */
+        <header
+          data-testid="desktop-hud"
+          className="relative z-20 px-3.5 py-1.5 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_12px_32px_rgba(0,0,0,0.78),inset_0_-1px_0_rgba(251,191,36,0.12)] flex items-center shrink-0"
+        >
+          <div ref={hudLeftRef} className="shrink-0 flex items-center">
             <button
               type="button"
               aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
@@ -3937,184 +4111,28 @@ export const GameView: React.FC<GameViewProps> = ({
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-
-            <div
-              data-testid="team-a-hud"
-              className={`relative flex items-center gap-3 px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
-                rules.currentTurn === 'A'
-                  ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
-                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-              }`}
-            >
-              <div className="flex items-center gap-1 shrink-0">
-                {is2v2 ? (
-                  <>
-                    <div className={activeSeatIndex === 0 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
-                      <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
-                    </div>
-                    {pA2Info && (
-                      <div className={activeSeatIndex === 2 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
-                        <PlayerAvatar avatarId={pA2Info.avatar} customAvatarUrl={pA2Info.customAvatarUrl} frameId={pA2Info.frame} username={pA2Info.username} size="sm" />
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="md" />
-                )}
-              </div>
-
-              <div className="flex flex-col items-start gap-1 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <RankShieldIcon tier={pARank.tier} className="w-3.5 h-3.5" />
-                  <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
-                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                    <span>{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}</span>
-                  </span>
-                  <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[150px] tracking-wide">
-                    {teamACaption}
-                  </span>
-                </div>
-                {renderRemainingBalls(rules.groupA, rules.currentTurn === 'A')}
-              </div>
-            </div>
           </div>
 
-          {/* Center Zone: Brushed Brass Medallion + Clock + Turn Status */}
-          <div className="flex flex-col items-center justify-center text-center min-w-0 px-2 shrink-0">
-            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-gradient-to-b from-[#171a27] to-[#0d0f16] border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45)]">
-              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300">
-                <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                <span className="font-mono-tabular font-black text-xs tracking-wide text-[#f8f5ee]">
-                  {gameModeBadgeLabel}
-                </span>
-              </div>
+          <div
+            aria-hidden="true"
+            style={{ width: `${14 + centeredHudGeom.leftSpacer}px` }}
+            className="shrink-0"
+          />
 
-              {subMode !== 'solo' && rules.phase !== 'gameover' && (
-                <div
-                  data-testid="turn-timer"
-                  aria-label={t(lang, 'turnTimer')}
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border font-mono-tabular font-black text-xs transition-colors ${
-                    secondsLeft <= 5
-                      ? 'bg-red-700 border-red-300 text-white animate-pulse'
-                      : secondsLeft <= 10
-                        ? 'bg-amber-400 border-amber-200 text-zinc-950'
-                        : 'bg-white/[0.06] border-white/15 text-zinc-100'
-                  }`}
-                >
-                  <Clock className="w-3 h-3 shrink-0" />
-                  <span>{simulating ? '..' : `${secondsLeft}s`}</span>
-                </div>
-              )}
+          {renderCenteredPlayerBar(false, true)}
 
-              {isOnline && (
-                <div
-                  data-testid="online-signal-badge"
-                  title={
-                    isOnlineRanked
-                      ? t(lang, 'rankedRefereeBadge')
-                      : onlineMatch?.realtimeSync
-                        ? 'Live Cloud Sync'
-                        : isOnlineBotMatch
-                          ? 'Calibrated Arena Bot'
-                          : 'Supabase Match'
-                  }
-                  className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 font-mono-tabular font-bold text-[10px] text-zinc-200"
-                >
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isOnlineRanked
-                        ? rankedSyncing
-                          ? 'bg-sky-400 animate-pulse'
-                          : 'bg-emerald-400'
-                        : onlineMatch?.realtimeSync
-                          ? 'bg-emerald-400'
-                          : 'bg-amber-400'
-                    }`}
-                  />
-                  <span>
-                    {isOnlineRanked ? 'REF V2' : onlineMatch?.realtimeSync ? 'SYNC' : isOnlineBotMatch ? 'BOT' : 'LIVE'}
-                  </span>
-                </div>
-              )}
-            </div>
+          <div aria-hidden="true" className="flex-1 min-w-[14px]" />
 
-            <div
-              data-testid="turn-indicator"
-              className={`text-[11px] font-bold truncate max-w-[300px] mt-1 tracking-wide ${
-                timeoutFlash || rules.foulReason
-                  ? 'text-amber-300'
-                  : rules.ballInHand
-                    ? 'text-sky-300'
-                    : 'text-[#e5d5b3]'
-              }`}
-            >
-              {activeStatusBanner}
-            </div>
-          </div>
-
-          {/* Right Zone: Team B Mafia Player Plate + Utility Control Dock + Desktop Spin Dial */}
-          <div className="flex items-center justify-end gap-2.5 min-w-0 flex-1">
-            <div
-              data-testid="team-b-hud"
-              className={`relative flex items-center gap-3 px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
-                rules.currentTurn === 'B'
-                  ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80 shadow-[0_0_24px_rgba(239,68,68,0.28),inset_0_1px_0_rgba(255,255,255,0.14)]'
-                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-              }`}
-            >
-              <div className="flex flex-col items-end gap-1 min-w-0">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
-                    <span
-                      data-testid="team-b-bot-badge"
-                      className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/45 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 uppercase shrink-0"
-                    >
-                      <Bot className="w-2.5 h-2.5" />
-                      <span>BOT</span>
-                    </span>
-                  )}
-                  <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[150px] tracking-wide">
-                    {teamBCaption}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
-                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                    <span>{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}</span>
-                  </span>
-                  {pBRank && <RankShieldIcon tier={pBRank.tier} className="w-3.5 h-3.5" />}
-                </div>
-                <div className="flex justify-end">{renderRemainingBalls(rules.groupB, rules.currentTurn === 'B')}</div>
-              </div>
-
-              <div className="flex items-center gap-1 shrink-0">
-                {is2v2 ? (
-                  <>
-                    <div className={activeSeatIndex === 1 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
-                      <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
-                    </div>
-                    {pB2Info && (
-                      <div className={activeSeatIndex === 3 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
-                        <PlayerAvatar avatarId={pB2Info.avatar} customAvatarUrl={pB2Info.customAvatarUrl} frameId={pB2Info.frame} username={pB2Info.username} size="sm" />
-                      </div>
-                    )}
-                  </>
-                ) : (
-                  <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="md" />
-                )}
-              </div>
-            </div>
-
+          <div ref={hudRightRef} className="shrink-0 flex items-center gap-2">
             {renderSecondaryUtilityCluster(false)}
-
-            <div className="pl-1 shrink-0">
-              <SpinControl
-                variant="compact"
-                language={lang}
-                spinX={spinX}
-                spinY={spinY}
-                disabled={!canShoot}
-                onChange={handleSpinChangeWithSync}
-              />
-            </div>
+            <SpinControl
+              variant="compact"
+              language={lang}
+              spinX={spinX}
+              spinY={spinY}
+              disabled={!canShoot}
+              onChange={handleSpinChangeWithSync}
+            />
           </div>
         </header>
       )}
@@ -4277,6 +4295,7 @@ export const GameView: React.FC<GameViewProps> = ({
             pocketedObjectBalls={pocketedObjectBalls}
             isRanked={isOnlineRanked}
             layoutMode={layoutMode}
+            onTableBoundsChange={handleTableBoundsChange}
           />
         </div>
 

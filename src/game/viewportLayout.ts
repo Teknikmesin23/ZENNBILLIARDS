@@ -75,3 +75,100 @@ export function computeCanvasFitDimensions(input: CanvasFitInput): CanvasFitResu
     reserveBottom,
   };
 }
+
+export interface CenteredTableHudInput {
+  containerWidth: number;
+  tableLeft: number;
+  tableWidth: number;
+  leftEdgeWidth: number;
+  rightEdgeWidth: number;
+  layoutMode: ViewportPlayLayout;
+  is2v2?: boolean;
+}
+
+export interface CenteredTableHudGeometry {
+  barWidth: number;
+  leftSpacer: number;
+  barCenterX: number;
+  tableCenterX: number;
+  clamped: boolean;
+}
+
+export function computeCenteredTableHudGeometry(
+  input: CenteredTableHudInput,
+): CenteredTableHudGeometry {
+  const containerWidth = Math.max(320, Math.round(input.containerWidth || 0));
+  const tableWidth = Math.max(
+    180,
+    Math.round(input.tableWidth > 0 ? input.tableWidth : containerWidth * 0.78),
+  );
+  const tableLeft =
+    input.tableWidth > 0
+      ? Math.max(0, input.tableLeft)
+      : Math.max(0, (containerWidth - tableWidth) / 2);
+  const tableCenterX = Math.round(tableLeft + tableWidth / 2);
+
+  if (input.layoutMode === 'mobile-portrait') {
+    const barWidth = Math.max(260, Math.min(containerWidth - 16, tableWidth));
+    const barLeft = Math.max(
+      8,
+      Math.min(containerWidth - barWidth - 8, Math.round(tableCenterX - barWidth / 2)),
+    );
+    return {
+      barWidth,
+      leftSpacer: barLeft,
+      barCenterX: Math.round(barLeft + barWidth / 2),
+      tableCenterX,
+      clamped: Math.abs(barLeft + barWidth / 2 - tableCenterX) > 2,
+    };
+  }
+
+  const edgeGap = input.layoutMode === 'mobile-landscape' ? 8 : 14;
+  const leftEnd = Math.max(0, Math.round(input.leftEdgeWidth)) + edgeGap;
+  const rightStart = containerWidth - Math.max(0, Math.round(input.rightEdgeWidth)) - edgeGap;
+  const availableWidth = Math.max(260, rightStart - leftEnd);
+
+  let desiredWidth: number;
+  if (input.layoutMode === 'desktop') {
+    const ratio = input.is2v2 ? 0.58 : 0.54;
+    const minDesktop = input.is2v2 ? 580 : 520;
+    const maxDesktop = input.is2v2 ? 750 : 720;
+    desiredWidth = Math.max(minDesktop, Math.min(maxDesktop, Math.round(tableWidth * ratio)));
+  } else {
+    const ratio = input.is2v2 ? 0.96 : 0.92;
+    const maxMobile = input.is2v2 ? 660 : 620;
+    desiredWidth = Math.min(maxMobile, Math.round(tableWidth * ratio));
+  }
+
+  const barWidth = Math.max(260, Math.min(availableWidth, tableWidth, desiredWidth));
+  const halfBar = barWidth / 2;
+  const minCenter = leftEnd + halfBar;
+  const maxCenter = rightStart - halfBar;
+
+  let barCenterX = tableCenterX;
+  let clamped = false;
+  if (minCenter <= maxCenter) {
+    if (barCenterX < minCenter) {
+      barCenterX = minCenter;
+      clamped = true;
+    } else if (barCenterX > maxCenter) {
+      barCenterX = maxCenter;
+      clamped = true;
+    }
+  } else {
+    barCenterX = (leftEnd + rightStart) / 2;
+    clamped = true;
+  }
+
+  const barLeft = Math.round(barCenterX - halfBar);
+  const leftSpacer = Math.max(0, barLeft - leftEnd);
+
+  return {
+    barWidth,
+    leftSpacer,
+    barCenterX: Math.round(leftEnd + leftSpacer + halfBar),
+    tableCenterX,
+    clamped,
+  };
+}
+

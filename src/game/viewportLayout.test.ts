@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyViewportLayout, computeCanvasFitDimensions } from './viewportLayout.ts';
+import {
+  classifyViewportLayout,
+  computeCanvasFitDimensions,
+  computeCenteredTableHudGeometry,
+} from './viewportLayout.ts';
 
 test('classifyViewportLayout detects mobile-landscape across common Android and iPhone landscape sizes', () => {
   assert.equal(classifyViewportLayout({ width: 844, height: 390, coarsePointer: true }), 'mobile-landscape');
@@ -52,3 +56,77 @@ test('computeCanvasFitDimensions maximizes table size while strictly preserving 
   assert.ok(portraitFit.drawHeight + portraitFit.reserveBottom <= 340);
   assert.ok(Math.abs(portraitFit.drawWidth / portraitFit.drawHeight - expectedAspect) < 0.03);
 });
+
+test('computeCenteredTableHudGeometry aligns HUD axis with table center on 1440x900, 1920x1080, 844x390, and 932x430', () => {
+  const desktop1440 = computeCenteredTableHudGeometry({
+    containerWidth: 1440,
+    tableLeft: 76,
+    tableWidth: 1260,
+    leftEdgeWidth: 56,
+    rightEdgeWidth: 330,
+    layoutMode: 'desktop',
+  });
+  assert.equal(desktop1440.clamped, false);
+  assert.ok(Math.abs(desktop1440.barCenterX - desktop1440.tableCenterX) <= 1);
+  assert.ok(desktop1440.barWidth <= 760 && desktop1440.barWidth >= 600);
+
+  const desktop1440_2v2 = computeCenteredTableHudGeometry({
+    containerWidth: 1440,
+    tableLeft: 76,
+    tableWidth: 1260,
+    leftEdgeWidth: 56,
+    rightEdgeWidth: 330,
+    layoutMode: 'desktop',
+    is2v2: true,
+  });
+  assert.equal(desktop1440_2v2.clamped, false);
+  assert.ok(Math.abs(desktop1440_2v2.barCenterX - desktop1440_2v2.tableCenterX) <= 1);
+
+  const desktop1920 = computeCenteredTableHudGeometry({
+    containerWidth: 1920,
+    tableLeft: 140,
+    tableWidth: 1612,
+    leftEdgeWidth: 56,
+    rightEdgeWidth: 330,
+    layoutMode: 'desktop',
+    is2v2: true,
+  });
+  assert.equal(desktop1920.clamped, false);
+  assert.ok(Math.abs(desktop1920.barCenterX - desktop1920.tableCenterX) <= 1);
+  assert.ok(desktop1920.barWidth <= 750 && desktop1920.barWidth >= 680);
+
+  const mobile844 = computeCenteredTableHudGeometry({
+    containerWidth: 844,
+    tableLeft: 112,
+    tableWidth: 603,
+    leftEdgeWidth: 40,
+    rightEdgeWidth: 124,
+    layoutMode: 'mobile-landscape',
+  });
+  assert.equal(mobile844.clamped, false);
+  assert.ok(Math.abs(mobile844.barCenterX - mobile844.tableCenterX) <= 1);
+  assert.ok(mobile844.barWidth <= 603);
+
+  const mobile932 = computeCenteredTableHudGeometry({
+    containerWidth: 932,
+    tableLeft: 121,
+    tableWidth: 672,
+    leftEdgeWidth: 40,
+    rightEdgeWidth: 124,
+    layoutMode: 'mobile-landscape',
+  });
+  assert.equal(mobile932.clamped, false);
+  assert.ok(Math.abs(mobile932.barCenterX - mobile932.tableCenterX) <= 1);
+
+  const portrait390 = computeCenteredTableHudGeometry({
+    containerWidth: 390,
+    tableLeft: 8,
+    tableWidth: 374,
+    leftEdgeWidth: 40,
+    rightEdgeWidth: 124,
+    layoutMode: 'mobile-portrait',
+  });
+  assert.equal(portrait390.barWidth, 374);
+  assert.ok(Math.abs(portrait390.barCenterX - portrait390.tableCenterX) <= 1);
+});
+

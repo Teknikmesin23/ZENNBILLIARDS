@@ -74,6 +74,7 @@ export interface BilliardCanvasProps {
   pocketedObjectBalls?: number[];
   isRanked?: boolean;
   layoutMode?: ViewportPlayLayout;
+  onTableBoundsChange?: (bounds: { left: number; top: number; width: number; height: number }) => void;
 }
 
 export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
@@ -114,6 +115,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   pocketedObjectBalls = [],
   isRanked = false,
   layoutMode = 'desktop',
+  onTableBoundsChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -172,6 +174,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     onAimChange,
     onPlaceCueBall,
     onCueBallDrag,
+    onTableBoundsChange,
   });
   propsRef.current = {
     aimAngle,
@@ -204,6 +207,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     onAimChange,
     onPlaceCueBall,
     onCueBallDrag,
+    onTableBoundsChange,
   };
 
   // Pooled zero-GC particle ring buffer
@@ -431,6 +435,23 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
 
+    let boundsRafId = 0;
+    const emitBounds = () => {
+      if (boundsRafId) cancelAnimationFrame(boundsRafId);
+      boundsRafId = requestAnimationFrame(() => {
+        boundsRafId = 0;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          propsRef.current.onTableBoundsChange?.({
+            left: rect.left,
+            top: rect.top,
+            width: rect.width,
+            height: rect.height,
+          });
+        }
+      });
+    };
+
     const updateSize = () => {
       const cw = container.clientWidth;
       const ch = container.clientHeight;
@@ -469,6 +490,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
         lastRenderSigRef.current = '';
       }
       kickRenderRef.current();
+      emitBounds();
     };
 
     let delayedTimer: number | null = null;
@@ -486,6 +508,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     document.addEventListener('fullscreenchange', delayedUpdate);
     document.addEventListener('webkitfullscreenchange', delayedUpdate);
     return () => {
+      if (boundsRafId) cancelAnimationFrame(boundsRafId);
       if (delayedTimer !== null) window.clearTimeout(delayedTimer);
       ro.disconnect();
       window.removeEventListener('resize', updateSize);

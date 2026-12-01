@@ -15,7 +15,9 @@ import {
   Palette,
   Plus,
   RotateCcw,
+  RotateCw,
   Send,
+  Settings,
   Smile,
   Star,
   Volume2,
@@ -104,7 +106,10 @@ import {
   subscribeSupabaseMatch,
   type SupabaseMatchDoc,
 } from '../services/supabaseRooms.ts';
-import { isFullscreenSupported, useFullscreenState } from '../services/fullscreen.ts';
+import {
+  useFullscreenState,
+  useViewportPlayLayout,
+} from '../services/fullscreen.ts';
 import { t } from '../services/i18n.ts';
 import { BilliardCanvas } from './BilliardCanvas.tsx';
 import { MatchmakingSpinStage } from './MatchmakingSpinStage.tsx';
@@ -256,10 +261,13 @@ export const GameView: React.FC<GameViewProps> = ({
   const [practiceStartMs, setPracticeStartMs] = useState<number>(() => Date.now());
   const practiceStartMsRef = useRef(practiceStartMs);
   practiceStartMsRef.current = practiceStartMs;
+  const gameRootRef = useRef<HTMLDivElement>(null);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [controlsGuideOpen, setControlsGuideOpen] = useState(false);
-  const { isFullscreen, toggleFullscreen } = useFullscreenState();
-  const fullscreenSupported = isFullscreenSupported();
+  const [matchSettingsOpen, setMatchSettingsOpen] = useState(false);
+  const [rotateHintDismissed, setRotateHintDismissed] = useState(false);
+  const layoutMode = useViewportPlayLayout();
+  const { isFullscreen, toggleFullscreen, canToggleFullscreen } = useFullscreenState(gameRootRef);
 
   // 30s turn countdown & AI educational strategy preview
   const [turnDeadlineAt, setTurnDeadlineAt] = useState<number | null>(() => {
@@ -3127,22 +3135,27 @@ export const GameView: React.FC<GameViewProps> = ({
       ? rules.targetBallNumber ?? getLowestObjectBallNumber(ballsRef.current)
       : null;
 
-  const renderRemainingBalls = (suit: BallSuit, isSlotTurn: boolean) => {
+  const renderRemainingBalls = (suit: BallSuit, isSlotTurn: boolean, compact = false) => {
+    const ballSizeCls = compact ? 'w-2.5 h-2.5 text-[6px]' : 'w-3.5 h-3.5 text-[8px]';
+    const wrapCls = compact
+      ? 'flex items-center gap-0.5 bg-black/50 px-1.5 py-0.5 rounded-full border border-white/10'
+      : 'flex items-center gap-1 bg-black/55 px-2 py-1 rounded-full border border-white/15';
+
     if (activeVariant === '9ball') {
       const remaining9 = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter(
         (n) => !pocketedSnapshot.includes(n),
       );
       return (
-        <div className="flex items-center gap-0.5 sm:gap-1 bg-black/45 px-2 py-1 rounded-full border border-white/10">
-          {remaining9.slice(0, 7).map((n) => {
+        <div className={wrapCls}>
+          {remaining9.slice(0, compact ? 5 : 7).map((n) => {
             const color = BALL_COLORS[n]?.base || '#fff';
             const isTarget = isSlotTurn && n === currentTargetNumber;
             return (
               <span
                 key={n}
                 title={`Ball ${n}`}
-                className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] font-extrabold shadow-sm ${
-                  isTarget ? 'ring-2 ring-amber-400 scale-110' : 'border border-white/30 opacity-85'
+                className={`${ballSizeCls} rounded-full flex items-center justify-center font-extrabold shadow-sm ${
+                  isTarget ? 'ring-1 ring-amber-400 scale-110' : 'border border-white/30 opacity-85'
                 }`}
                 style={{
                   background:
@@ -3152,7 +3165,7 @@ export const GameView: React.FC<GameViewProps> = ({
                   color: n === 9 || n === 1 ? '#09090b' : '#fff',
                 }}
               >
-                {n}
+                {compact ? '' : n}
               </span>
             );
           })}
@@ -3162,11 +3175,11 @@ export const GameView: React.FC<GameViewProps> = ({
 
     if (!suit) {
       return (
-        <div className="flex items-center gap-1 bg-black/55 px-2 py-1 rounded-full border border-white/10">
+        <div className={wrapCls}>
           {[1, 2, 3, 4, 5, 6, 7].map((slotIdx) => (
             <span
               key={slotIdx}
-              className="w-3.5 h-3.5 rounded-full bg-[#090a0d] border border-white/15 shadow-inner"
+              className={`${ballSizeCls} rounded-full bg-[#090a0d] border border-white/15 shadow-inner`}
             />
           ))}
         </div>
@@ -3176,23 +3189,27 @@ export const GameView: React.FC<GameViewProps> = ({
     const remaining = nums.filter((n) => !pocketedSnapshot.includes(n));
     if (remaining.length === 0 && !pocketedSnapshot.includes(8)) {
       return (
-        <div className="flex items-center gap-1.5 bg-black/55 px-2.5 py-1 rounded-full border border-amber-400/50">
-          <span className="w-4 h-4 rounded-full bg-zinc-950 border border-white/60 text-[9px] font-extrabold flex items-center justify-center text-white shadow">
+        <div className="flex items-center gap-1 bg-black/55 px-2 py-0.5 rounded-full border border-amber-400/50">
+          <span
+            className={`${compact ? 'w-3 h-3 text-[7px]' : 'w-4 h-4 text-[9px]'} rounded-full bg-zinc-950 border border-white/60 font-extrabold flex items-center justify-center text-white shadow`}
+          >
             8
           </span>
-          <span className="text-[10px] font-bold text-amber-300">8 Ball</span>
+          <span className={`${compact ? 'text-[9px]' : 'text-[10px]'} font-bold text-amber-300`}>
+            8 Ball
+          </span>
         </div>
       );
     }
     return (
-      <div className="flex items-center gap-1 bg-black/55 px-2 py-1 rounded-full border border-white/15">
+      <div className={wrapCls}>
         {nums.map((n) => {
           const isPocketed = pocketedSnapshot.includes(n);
           if (isPocketed) {
             return (
               <span
                 key={n}
-                className="w-3.5 h-3.5 rounded-full bg-[#090a0d] border border-white/10 shadow-inner"
+                className={`${ballSizeCls} rounded-full bg-[#090a0d] border border-white/10 shadow-inner`}
               />
             );
           }
@@ -3201,7 +3218,7 @@ export const GameView: React.FC<GameViewProps> = ({
             <span
               key={n}
               title={`Ball ${n}`}
-              className="w-3.5 h-3.5 rounded-full border border-white/35 flex items-center justify-center text-[8px] font-extrabold shadow-sm"
+              className={`${ballSizeCls} rounded-full border border-white/35 flex items-center justify-center font-extrabold shadow-sm`}
               style={{
                 background:
                   n > 8
@@ -3210,7 +3227,7 @@ export const GameView: React.FC<GameViewProps> = ({
                 color: n <= 8 ? '#fff' : '#09090b',
               }}
             >
-              {n}
+              {compact ? '' : n}
             </span>
           );
         })}
@@ -3332,11 +3349,286 @@ export const GameView: React.FC<GameViewProps> = ({
       ? quickMatchFee * 2
       : 0;
   const bindings = normalizeKeyBindings(settings.keyBindings);
+  const isMobileLandscape = layoutMode === 'mobile-landscape';
+  const isMobilePortrait = layoutMode === 'mobile-portrait';
+  const activeCueItem = SHOP_CATALOG.find((item) => item.id === activeCueId);
+  const activeCueLabel = activeCueItem?.name || 'Cue';
+  const pARank = getRankFromPoints(pAInfo.rankPoints ?? profile.rankPoints ?? 0);
+  const pBRank = pBInfo.rankPoints !== undefined ? getRankFromPoints(pBInfo.rankPoints) : null;
+  const teamACaption =
+    is2v2 && pA2Info
+      ? activeSeatIndex === 2
+        ? `${pA2Info.username} (A2)`
+        : `${pAInfo.username} · Team A`
+      : pAInfo.username;
+  const teamBCaption =
+    is2v2 && pB2Info
+      ? activeSeatIndex === 3
+        ? `${pB2Info.username} (B2)`
+        : `${pBInfo.username} · Team B`
+      : pBInfo.username;
+  const activeStatusBanner = timeoutFlash || rules.foulReason || turnBanner;
+  const gameModeBadgeLabel =
+    potAmount > 0
+      ? potAmount.toLocaleString()
+      : `${activeVariant === '9ball' ? t(lang, 'nineBall').toUpperCase() : t(lang, 'eightBall').toUpperCase()}${is2v2 ? ' 2v2' : ''}`;
+
+  const handleExitMatch = () => {
+    audioEngine.playClick();
+    if (isOnline && rules.phase !== 'gameover' && onlineMatch) {
+      if (isOnlineRanked) {
+        void invokeRankedReferee('concede', {
+          matchId: onlineMatch.matchId,
+          expectedSeq: realtimeSeqRef.current,
+          actionId: createRefereeActionId(),
+        })
+          .then((res) => {
+            if (
+              res.status === 'completed' &&
+              canSettleRankedMatchRp({
+                gameMode: 'online_ranked',
+                status: res.status,
+                serverVerified: res.serverVerified || rankedServerVerifiedRef.current,
+              }) &&
+              isSupabaseSessionActive()
+            ) {
+              const loserSlot = yourSlot === 'A' ? 'B' : 'A';
+              const wSlot: PlayerSlot = res.winnerSlot ?? loserSlot;
+              void settleOnlineMatchViaSupabase({
+                matchId: onlineMatch.matchId,
+                winnerSlot: wSlot,
+                winReason: res.winReason || 'Player conceded the match.',
+                shots: Math.max(1, rules.shotCountA),
+                duration: Math.max(
+                  1,
+                  Math.round((Date.now() - realtimeMatchStartMsRef.current) / 1000),
+                ),
+                isBot: Boolean(onlineMatch.playerB?.isBot),
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      } else if (
+        rules.shotCountA === 0 &&
+        rules.shotCountB === 0 &&
+        isSupabaseSessionActive()
+      ) {
+        void cancelEscrowedMatchViaSupabase(onlineMatch.matchId)
+          .then((res) => {
+            if (res.ok && typeof res.coins === 'number') {
+              onProfileUpdateRef.current({
+                ...profileRef.current,
+                coins: res.coins,
+                updatedAt: new Date().toISOString(),
+              });
+            }
+          })
+          .catch(() => {});
+      } else if (onlineMatch.realtimeSync) {
+        const winnerUid = yourSlot === 'A' ? onlineMatch.playerB.uid : onlineMatch.playerA.uid;
+        const nextSeq = realtimeSeqRef.current + 1;
+        enqueueRealtimeWrite(() =>
+          pushSupabaseMatchAction(onlineMatch.matchId, {
+            status: 'completed',
+            winnerId: winnerUid,
+            winReason: 'Opponent conceded the match.',
+            endedAt: new Date().toISOString(),
+            seq: nextSeq,
+            lastAction: {
+              type: 'concede',
+              actorSlot: yourSlot,
+              seq: nextSeq,
+              timestamp: Date.now(),
+            },
+          }).catch(() => {}),
+        );
+      } else if (isOnlineBotMatch && isSupabaseSessionActive()) {
+        void settleOnlineMatchViaSupabase({
+          matchId: onlineMatch.matchId,
+          winnerSlot: 'B',
+          winReason: 'Player conceded the match.',
+          shots: Math.max(0, rules.shotCountA),
+          duration: Math.max(1, Math.round((Date.now() - realtimeMatchStartMsRef.current) / 1000)),
+          isBot: true,
+        }).catch(() => {});
+      }
+    }
+    if (onlineMatch?.matchId) {
+      clearSupabaseMatchCache(onlineMatch.matchId);
+    }
+    onExitToMenu();
+  };
+
+  const renderSecondaryUtilityCluster = (compactMode: boolean) => {
+    const btnSz = compactMode ? 'w-7 h-7 rounded-lg' : 'w-8 h-8 rounded-xl';
+    const iconSz = compactMode ? 'w-3.5 h-3.5' : 'w-4 h-4';
+    return (
+      <div
+        className={`flex items-center ${compactMode ? 'gap-0.5 p-0.5 rounded-xl' : 'gap-1 p-1 rounded-2xl'} bg-[#0e111b] border border-amber-400/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] shrink-0`}
+      >
+        {!compactMode && (
+          <button
+            type="button"
+            aria-label={t(lang, 'controlsGuideTitle')}
+            data-testid="controls-guide-btn"
+            onClick={() => {
+              audioEngine.playClick();
+              setControlsGuideOpen((v) => !v);
+              setCustomizerOpen(false);
+              setMatchSettingsOpen(false);
+              setChatOpen(false);
+            }}
+            className={`${btnSz} flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              controlsGuideOpen
+                ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+            }`}
+          >
+            <HelpCircle className={iconSz} />
+          </button>
+        )}
+
+        {!compactMode && !isOnline && onQuickEquip && (
+          <button
+            type="button"
+            aria-label={lang === 'id' ? 'Ubah Meja dan Stik' : 'Customize Table & Cue'}
+            data-testid="ingame-customizer-btn"
+            onClick={() => {
+              audioEngine.playClick();
+              setCustomizerOpen((v) => !v);
+              setControlsGuideOpen(false);
+              setMatchSettingsOpen(false);
+              setChatOpen(false);
+            }}
+            className={`${btnSz} flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              customizerOpen
+                ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+            }`}
+          >
+            <Palette className={iconSz} />
+          </button>
+        )}
+
+        {!compactMode && !isOnline && subMode === 'solo' && (
+          <button
+            type="button"
+            aria-label={t(lang, 'finishPractice')}
+            data-testid="finish-practice-btn"
+            onClick={handleFinishSoloPractice}
+            className="h-8 px-2.5 rounded-xl text-[11px] bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 font-bold text-emerald-300 transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
+          >
+            <Flag className={iconSz} />
+            <span className="hidden xl:inline">{t(lang, 'finishPractice')}</span>
+          </button>
+        )}
+
+        {!compactMode && !isOnline && (
+          <button
+            type="button"
+            aria-label={lang === 'id' ? 'Susun Ulang Bola' : 'Rerack Balls'}
+            onClick={resetPracticeMatch}
+            data-testid="rerack-btn"
+            className={`${btnSz} bg-white/[0.04] hover:bg-white/[0.1] text-amber-400 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer`}
+          >
+            <RotateCcw className={iconSz} />
+          </button>
+        )}
+
+        <button
+          type="button"
+          data-testid="match-chat-btn"
+          aria-label={t(lang, 'reactionsChatTitle')}
+          onClick={() => {
+            audioEngine.playClick();
+            setChatOpen((o) => !o);
+            setControlsGuideOpen(false);
+            setCustomizerOpen(false);
+            setMatchSettingsOpen(false);
+          }}
+          className={`${btnSz} flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+            chatOpen
+              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+              : 'bg-white/[0.04] hover:bg-white/[0.1] text-amber-400 hover:text-amber-300'
+          }`}
+        >
+          <MessageSquare className={iconSz} />
+        </button>
+
+        <button
+          type="button"
+          aria-label={settings.sfxEnabled ? 'Mute Audio' : 'Unmute Audio'}
+          onClick={() => onUpdateSettings({ ...settings, sfxEnabled: !settings.sfxEnabled })}
+          className={`${btnSz} bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer`}
+        >
+          {settings.sfxEnabled ? <Volume2 className={iconSz} /> : <VolumeX className={iconSz} />}
+        </button>
+
+        <button
+          type="button"
+          data-testid="ingame-settings-btn"
+          aria-label={t(lang, 'matchSettingsTitle')}
+          onClick={() => {
+            audioEngine.playClick();
+            setMatchSettingsOpen((v) => !v);
+            setControlsGuideOpen(false);
+            setCustomizerOpen(false);
+            setChatOpen(false);
+          }}
+          className={`${btnSz} flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+            matchSettingsOpen
+              ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+              : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+          }`}
+        >
+          <Settings className={iconSz} />
+        </button>
+
+        {canToggleFullscreen && (
+          <button
+            type="button"
+            data-testid="fullscreen-toggle-btn"
+            aria-label={
+              isFullscreen
+                ? `${t(lang, 'exitFullscreen')} (${t(lang, 'escToExit')})`
+                : t(lang, 'fullscreen')
+            }
+            title={
+              isFullscreen
+                ? `${t(lang, 'exitFullscreen')} (${t(lang, 'escToExit')})`
+                : `${t(lang, 'fullscreen')} (${t(lang, 'escToExit')})`
+            }
+            onClick={() => {
+              audioEngine.playClick();
+              void toggleFullscreen();
+            }}
+            className={`${btnSz} flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              isFullscreen
+                ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
+                : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+            }`}
+          >
+            {isFullscreen ? <Minimize2 className={iconSz} /> : <Maximize2 className={iconSz} />}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
+      ref={gameRootRef}
       data-venue={activeVenue.id}
-      className={`h-[100dvh] w-screen text-zinc-100 flex flex-col overflow-hidden select-none relative ${activeVenue.backdropClass}`}
+      data-layout-mode={layoutMode}
+      data-fullscreen={isFullscreen ? 'true' : 'false'}
+      className={`${
+        isFullscreen ? 'fixed inset-0 z-50 h-[100dvh] w-screen' : 'h-[100dvh] w-screen relative'
+      } text-zinc-100 flex flex-col overflow-hidden select-none ${activeVenue.backdropClass}`}
+      style={{
+        paddingLeft: 'env(safe-area-inset-left, 0px)',
+        paddingRight: 'env(safe-area-inset-right, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
     >
       {/* Lightweight architectural venue scenery & ambient light behind the table (zero canvas blur) */}
       <VenueBackdropDecor venueId={activeVenue.id} />
@@ -3347,524 +3639,606 @@ export const GameView: React.FC<GameViewProps> = ({
           background: `radial-gradient(ellipse 74% 58% at 50% 54%, ${activeVenue.ambientGlow} 0%, transparent 72%)`,
         }}
       />
-      {/* Modern Luxury Mafia Broadcast Top HUD */}
-      <header className="relative z-20 px-2.5 sm:px-5 py-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_12px_32px_rgba(0,0,0,0.78),inset_0_-1px_0_rgba(251,191,36,0.12)] flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-2 gap-y-2 shrink-0">
-        {/* Left Zone: Exit Button + Team A Mafia Player Plate */}
-        <div className="order-1 flex items-center gap-2 sm:gap-3 min-w-0 lg:flex-1">
-          <button
-            type="button"
-            aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
-            onClick={() => {
-              audioEngine.playClick();
-              if (isOnline && rules.phase !== 'gameover' && onlineMatch) {
-                if (isOnlineRanked) {
-                  void invokeRankedReferee('concede', {
-                    matchId: onlineMatch.matchId,
-                    expectedSeq: realtimeSeqRef.current,
-                    actionId: createRefereeActionId(),
-                  })
-                    .then((res) => {
-                      if (
-                        res.status === 'completed' &&
-                        canSettleRankedMatchRp({
-                          gameMode: 'online_ranked',
-                          status: res.status,
-                          serverVerified: res.serverVerified || rankedServerVerifiedRef.current,
-                        }) &&
-                        isSupabaseSessionActive()
-                      ) {
-                        const loserSlot = yourSlot === 'A' ? 'B' : 'A';
-                        const wSlot: PlayerSlot = res.winnerSlot ?? loserSlot;
-                        void settleOnlineMatchViaSupabase({
-                          matchId: onlineMatch.matchId,
-                          winnerSlot: wSlot,
-                          winReason: res.winReason || 'Player conceded the match.',
-                          shots: Math.max(1, rules.shotCountA),
-                          duration: Math.max(
-                            1,
-                            Math.round((Date.now() - realtimeMatchStartMsRef.current) / 1000),
-                          ),
-                          isBot: Boolean(onlineMatch.playerB?.isBot),
-                        }).catch(() => {});
-                      }
-                    })
-                    .catch(() => {});
-                } else if (
-                  rules.shotCountA === 0 &&
-                  rules.shotCountB === 0 &&
-                  isSupabaseSessionActive()
-                ) {
-                  void cancelEscrowedMatchViaSupabase(onlineMatch.matchId)
-                    .then((res) => {
-                      if (res.ok && typeof res.coins === 'number') {
-                        onProfileUpdateRef.current({
-                          ...profileRef.current,
-                          coins: res.coins,
-                          updatedAt: new Date().toISOString(),
-                        });
-                      }
-                    })
-                    .catch(() => {});
-                } else if (onlineMatch.realtimeSync) {
-                  const winnerUid = yourSlot === 'A' ? onlineMatch.playerB.uid : onlineMatch.playerA.uid;
-                  const nextSeq = realtimeSeqRef.current + 1;
-                  enqueueRealtimeWrite(() =>
-                    pushSupabaseMatchAction(onlineMatch.matchId, {
-                      status: 'completed',
-                      winnerId: winnerUid,
-                      winReason: 'Opponent conceded the match.',
-                      endedAt: new Date().toISOString(),
-                      seq: nextSeq,
-                      lastAction: {
-                        type: 'concede',
-                        actorSlot: yourSlot,
-                        seq: nextSeq,
-                        timestamp: Date.now(),
-                      },
-                    }).catch(() => {}),
-                  );
-                } else if (isOnlineBotMatch && isSupabaseSessionActive()) {
-                  void settleOnlineMatchViaSupabase({
-                    matchId: onlineMatch.matchId,
-                    winnerSlot: 'B',
-                    winReason: 'Player conceded the match.',
-                    shots: Math.max(0, rules.shotCountA),
-                    duration: Math.max(1, Math.round((Date.now() - realtimeMatchStartMsRef.current) / 1000)),
-                    isBot: true,
-                  }).catch(() => {});
-                }
-              }
-              if (onlineMatch?.matchId) {
-                clearSupabaseMatchCache(onlineMatch.matchId);
-              }
-              onExitToMenu();
-            }}
-            className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
 
-          <div
-            data-testid="team-a-hud"
-            className={`relative flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
-              rules.currentTurn === 'A'
-                ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
-                : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-            }`}
-          >
-            <div className="flex items-center gap-1 shrink-0">
-              {is2v2 ? (
-                <>
-                  <div className={activeSeatIndex === 0 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
-                    <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
-                  </div>
-                  {pA2Info && (
-                    <div className={activeSeatIndex === 2 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
-                      <PlayerAvatar avatarId={pA2Info.avatar} customAvatarUrl={pA2Info.customAvatarUrl} frameId={pA2Info.frame} username={pA2Info.username} size="sm" />
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="sm:hidden">
-                    <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
+      {/* Responsive Top HUD: Dedicated Mobile-Landscape, Mobile-Portrait, and Desktop Top Bars */}
+      {isMobileLandscape ? (
+        <header
+          data-testid="mobile-landscape-hud"
+          className="relative z-20 h-[44px] px-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_8px_20px_rgba(0,0,0,0.72)] flex items-center justify-between gap-1.5 shrink-0 overflow-hidden"
+        >
+          {/* Left: Exit + Compact Player A Plate */}
+          <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+            <button
+              type="button"
+              aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
+              onClick={handleExitMatch}
+              className="w-8 h-8 rounded-lg neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+            </button>
+
+            <div
+              data-testid="team-a-hud"
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-xl border min-w-0 transition-all ${
+                rules.currentTurn === 'A'
+                  ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
+                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
+              }`}
+            >
+              <PlayerAvatar
+                avatarId={pAInfo.avatar}
+                customAvatarUrl={pAInfo.customAvatarUrl}
+                frameId={pAInfo.frame}
+                username={pAInfo.username}
+                size="sm"
+              />
+              <div className="flex flex-col min-w-0">
+                <div className="flex items-center gap-1 min-w-0">
+                  <RankShieldIcon tier={pARank.tier} className="w-2.5 h-2.5 shrink-0" />
+                  <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[84px] sm:max-w-[104px] leading-tight">
+                    {teamACaption}
                   </span>
-                  <span className="hidden sm:inline-flex">
-                    <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="md" />
+                  <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
+                    LV.{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}
                   </span>
-                </>
-              )}
-            </div>
-
-            {/* Mobile compact label */}
-            <div className="flex sm:hidden flex-col items-start min-w-0">
-              <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[74px]">
-                {pAInfo.username}
-              </span>
-              <div className="flex items-center gap-1">
-                <RankShieldIcon tier={getRankFromPoints(pAInfo.rankPoints ?? profile.rankPoints ?? 0).tier} className="w-3 h-3" />
-                <span className="text-[9px] font-mono-tabular font-black text-amber-300">
-                  LV.{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}
-                </span>
+                </div>
+                <div className="mt-0.5">{renderRemainingBalls(rules.groupA, rules.currentTurn === 'A', true)}</div>
               </div>
-            </div>
-
-            {/* Desktop rich plate */}
-            <div className="hidden sm:flex flex-col items-start gap-1 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <RankShieldIcon tier={getRankFromPoints(pAInfo.rankPoints ?? profile.rankPoints ?? 0).tier} className="w-3.5 h-3.5" />
-                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
-                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                  <span>{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}</span>
-                </span>
-                <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[136px] tracking-wide">
-                  {is2v2 && pA2Info
-                    ? activeSeatIndex === 2
-                      ? `${pA2Info.username} (A2)`
-                      : `${pAInfo.username} · Team A`
-                    : pAInfo.username}
-                </span>
-              </div>
-              {renderRemainingBalls(rules.groupA, rules.currentTurn === 'A')}
             </div>
           </div>
-        </div>
 
-        {/* Mobile Row Break */}
-        <div className="basis-full h-px bg-amber-400/15 lg:hidden order-4" />
-
-        {/* Center Zone: Brushed Brass Medallion + Clock + Turn Status */}
-        <div className="order-5 lg:order-2 flex flex-col items-center justify-center text-center min-w-0 px-1 sm:px-2 shrink-0">
-          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-gradient-to-b from-[#171a27] to-[#0d0f16] border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45)]">
-            <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300">
-              <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-              <span className="font-mono-tabular font-black text-[11px] sm:text-xs tracking-wide text-[#f8f5ee]">
-                {potAmount > 0
-                  ? potAmount.toLocaleString()
-                  : `${activeVariant === '9ball' ? t(lang, 'nineBall').toUpperCase() : t(lang, 'eightBall').toUpperCase()}${is2v2 ? ' 2v2' : ''}`}
-              </span>
-            </div>
-
-            {subMode !== 'solo' && rules.phase !== 'gameover' && (
-              <div
-                data-testid="turn-timer"
-                aria-label={t(lang, 'turnTimer')}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border font-mono-tabular font-black text-[11px] sm:text-xs transition-colors ${
-                  secondsLeft <= 5
-                    ? 'bg-red-700 border-red-300 text-white animate-pulse'
-                    : secondsLeft <= 10
-                      ? 'bg-amber-400 border-amber-200 text-zinc-950'
-                      : 'bg-white/[0.06] border-white/15 text-zinc-100'
-                }`}
-              >
-                <Clock className="w-3 h-3 shrink-0" />
-                <span>{simulating ? '..' : `${secondsLeft}s`}</span>
+          {/* Center: Single-Pod Match Status + Timer + Turn Indicator */}
+          <div className="flex flex-col items-center justify-center min-w-0 flex-1 px-1">
+            <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#131622] border border-amber-400/25 max-w-full">
+              <div className="flex items-center gap-1 text-amber-300 shrink-0">
+                <Coins className="w-3 h-3 text-amber-400 shrink-0" />
+                <span className="font-mono-tabular font-black text-[10px] text-[#f8f5ee] whitespace-nowrap">
+                  {gameModeBadgeLabel}
+                </span>
               </div>
-            )}
-
-            {isOnline && (
-              <div
-                data-testid="online-signal-badge"
-                title={
-                  isOnlineRanked
-                    ? t(lang, 'rankedRefereeBadge')
-                    : onlineMatch?.realtimeSync
-                      ? 'Live Cloud Sync'
-                      : isOnlineBotMatch
-                        ? 'Calibrated Arena Bot'
-                        : 'Supabase Match'
-                }
-                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 font-mono-tabular font-bold text-[10px] text-zinc-200"
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    isOnlineRanked
-                      ? rankedSyncing
-                        ? 'bg-sky-400 animate-pulse'
-                        : 'bg-emerald-400'
-                      : onlineMatch?.realtimeSync
-                        ? 'bg-emerald-400'
-                        : 'bg-amber-400'
+              {subMode !== 'solo' && rules.phase !== 'gameover' && (
+                <div
+                  data-testid="turn-timer"
+                  aria-label={t(lang, 'turnTimer')}
+                  className={`flex items-center gap-0.5 px-1.5 py-0.2 rounded font-mono-tabular font-black text-[10px] shrink-0 ${
+                    secondsLeft <= 5
+                      ? 'bg-red-700 text-white animate-pulse'
+                      : secondsLeft <= 10
+                        ? 'bg-amber-400 text-zinc-950'
+                        : 'bg-white/[0.08] text-zinc-100'
                   }`}
-                />
-                <span>
-                  {isOnlineRanked ? 'REF V2' : onlineMatch?.realtimeSync ? 'SYNC' : isOnlineBotMatch ? 'BOT' : 'LIVE'}
-                </span>
-              </div>
-            )}
-          </div>
-
-          <div
-            data-testid="turn-indicator"
-            className={`text-[10px] sm:text-[11px] font-bold truncate max-w-[220px] sm:max-w-[300px] mt-1 tracking-wide ${
-              timeoutFlash || rules.foulReason
-                ? 'text-amber-300'
-                : rules.ballInHand
-                  ? 'text-sky-300'
-                  : 'text-[#e5d5b3]'
-            }`}
-          >
-            {timeoutFlash || rules.foulReason || turnBanner}
-          </div>
-        </div>
-
-        {/* Right Zone: Team B Mafia Player Plate + Utility Control Dock + Spin Dial */}
-        <div className="order-2 lg:order-3 ml-auto lg:ml-0 flex items-center justify-end gap-2 sm:gap-2.5 min-w-0 lg:flex-1">
-          <div
-            data-testid="team-b-hud"
-            className={`relative flex items-center gap-2 sm:gap-3 px-2.5 sm:px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
-              rules.currentTurn === 'B'
-                ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80 shadow-[0_0_24px_rgba(239,68,68,0.28),inset_0_1px_0_rgba(255,255,255,0.14)]'
-                : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
-            }`}
-          >
-            {/* Mobile compact label */}
-            <div className="flex sm:hidden flex-col items-end min-w-0">
-              <div className="flex items-center gap-1 min-w-0">
-                {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                >
+                  <Clock className="w-2.5 h-2.5 shrink-0" />
+                  <span>{simulating ? '..' : `${secondsLeft}s`}</span>
+                </div>
+              )}
+              {isOnline && (
+                <span
+                  data-testid="online-signal-badge"
+                  className="flex items-center gap-1 text-[9px] font-mono-tabular font-bold text-zinc-200 px-0.5 shrink-0"
+                >
                   <span
-                    data-testid="team-b-bot-badge"
-                    className="px-1 py-0.2 rounded bg-amber-400/20 border border-amber-400/45 text-[8px] font-mono-tabular font-black text-amber-300 uppercase shrink-0"
-                  >
-                    BOT
-                  </span>
-                )}
-                <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[74px]">
-                  {pBInfo.username}
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isOnlineRanked
+                        ? rankedSyncing
+                          ? 'bg-sky-400 animate-pulse'
+                          : 'bg-emerald-400'
+                        : onlineMatch?.realtimeSync
+                          ? 'bg-emerald-400'
+                          : 'bg-amber-400'
+                    }`}
+                  />
+                  {isOnlineRanked ? 'REF' : onlineMatch?.realtimeSync ? 'SYNC' : 'BOT'}
                 </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <span className="text-[9px] font-mono-tabular font-black text-amber-300">
-                  LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
-                </span>
-                {pBInfo.rankPoints !== undefined && (
-                  <RankShieldIcon tier={getRankFromPoints(pBInfo.rankPoints).tier} className="w-3 h-3" />
-                )}
-              </div>
-            </div>
-
-            {/* Desktop rich plate */}
-            <div className="hidden sm:flex flex-col items-end gap-1 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
-                  <span
-                    data-testid="team-b-bot-badge"
-                    className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/45 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 uppercase shrink-0"
-                  >
-                    <Bot className="w-2.5 h-2.5" />
-                    <span>BOT</span>
-                  </span>
-                )}
-                <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[136px] tracking-wide">
-                  {is2v2 && pB2Info
-                    ? activeSeatIndex === 3
-                      ? `${pB2Info.username} (B2)`
-                      : `${pBInfo.username} · Team B`
-                    : pBInfo.username}
-                </span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
-                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                  <span>{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}</span>
-                </span>
-                {pBInfo.rankPoints !== undefined && (
-                  <RankShieldIcon tier={getRankFromPoints(pBInfo.rankPoints).tier} className="w-3.5 h-3.5" />
-                )}
-              </div>
-              <div className="flex justify-end">{renderRemainingBalls(rules.groupB, rules.currentTurn === 'B')}</div>
-            </div>
-
-            <div className="flex items-center gap-1 shrink-0">
-              {is2v2 ? (
-                <>
-                  <div className={activeSeatIndex === 1 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
-                    <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
-                  </div>
-                  {pB2Info && (
-                    <div className={activeSeatIndex === 3 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
-                      <PlayerAvatar avatarId={pB2Info.avatar} customAvatarUrl={pB2Info.customAvatarUrl} frameId={pB2Info.frame} username={pB2Info.username} size="sm" />
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="sm:hidden">
-                    <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
-                  </span>
-                  <span className="hidden sm:inline-flex">
-                    <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="md" />
-                  </span>
-                </>
               )}
             </div>
-          </div>
-
-          <div className="order-3 shrink-0 pl-0.5 lg:hidden">
-            <SpinControl
-              variant="compact"
-              language={lang}
-              spinX={spinX}
-              spinY={spinY}
-              disabled={!canShoot}
-              onChange={handleSpinChangeWithSync}
-            />
-          </div>
-        </div>
-
-        {/* Unified Mafia Brass-Trimmed Utility Dock + Desktop Spin Dial */}
-        <div className="order-6 lg:order-4 ml-auto lg:ml-0 flex items-center gap-1.5 shrink-0">
-          <div className="flex items-center gap-1 p-1 rounded-2xl bg-[#0e111b] border border-amber-400/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-            <button
-              type="button"
-              aria-label={t(lang, 'controlsGuideTitle')}
-              data-testid="controls-guide-btn"
-              onClick={() => {
-                audioEngine.playClick();
-                setControlsGuideOpen((v) => !v);
-                setCustomizerOpen(false);
-                setChatOpen(false);
-              }}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                controlsGuideOpen
-                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
-                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+            <div
+              data-testid="turn-indicator"
+              className={`text-[9px] font-bold truncate max-w-full leading-none mt-0.5 ${
+                timeoutFlash || rules.foulReason
+                  ? 'text-amber-300'
+                  : rules.ballInHand
+                    ? 'text-sky-300'
+                    : 'text-[#e5d5b3]'
               }`}
             >
-              <HelpCircle className="w-4 h-4" />
+              {rules.ballInHand && !timeoutFlash && !rules.foulReason
+                ? lang === 'id'
+                  ? 'Ball in Hand · Geser bola putih'
+                  : 'Ball in Hand'
+                : activeStatusBanner}
+            </div>
+          </div>
+
+          {/* Right: Compact Player B Plate + Essential Secondary Utilities */}
+          <div className="flex items-center justify-end gap-1.5 min-w-0 shrink-0">
+            <div
+              data-testid="team-b-hud"
+              className={`flex items-center gap-1.5 px-2 py-0.5 rounded-xl border min-w-0 transition-all ${
+                rules.currentTurn === 'B'
+                  ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80'
+                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
+              }`}
+            >
+              <div className="flex flex-col items-end min-w-0">
+                <div className="flex items-center gap-1 min-w-0">
+                  {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                    <span
+                      data-testid="team-b-bot-badge"
+                      className="px-1 rounded bg-amber-400/20 border border-amber-400/45 text-[7px] font-mono-tabular font-black text-amber-300 uppercase shrink-0"
+                    >
+                      BOT
+                    </span>
+                  )}
+                  <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate max-w-[78px] sm:max-w-[98px] leading-tight">
+                    {teamBCaption}
+                  </span>
+                  <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
+                    LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
+                  </span>
+                  {pBRank && <RankShieldIcon tier={pBRank.tier} className="w-2.5 h-2.5 shrink-0" />}
+                </div>
+                <div className="mt-0.5">{renderRemainingBalls(rules.groupB, rules.currentTurn === 'B', true)}</div>
+              </div>
+              <PlayerAvatar
+                avatarId={pBInfo.avatar}
+                customAvatarUrl={pBInfo.customAvatarUrl}
+                frameId={pBInfo.frame}
+                username={pBInfo.username}
+                size="sm"
+              />
+            </div>
+
+            {renderSecondaryUtilityCluster(true)}
+          </div>
+        </header>
+      ) : isMobilePortrait ? (
+        <header
+          data-testid="mobile-portrait-hud"
+          className="relative z-20 px-2 py-1.5 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_10px_24px_rgba(0,0,0,0.75)] flex flex-col gap-1.5 shrink-0"
+        >
+          {/* Row 1: Balanced Side-by-Side Player Plates */}
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
+              onClick={handleExitMatch}
+              className="w-8 h-8 rounded-xl neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
             </button>
 
-            {!isOnline && onQuickEquip && (
-              <button
-                type="button"
-                aria-label={lang === 'id' ? 'Ubah Meja dan Stik' : 'Customize Table & Cue'}
-                data-testid="ingame-customizer-btn"
-                onClick={() => {
-                  audioEngine.playClick();
-                  setCustomizerOpen((v) => !v);
-                  setControlsGuideOpen(false);
-                  setChatOpen(false);
-                }}
-                className={`hidden sm:inline-flex w-8 h-8 rounded-xl items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                  customizerOpen
-                    ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
-                    : 'bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300'
+            <div className="grid grid-cols-2 gap-1.5 flex-1 min-w-0">
+              <div
+                data-testid="team-a-hud"
+                className={`flex items-center gap-1.5 px-2 py-1 rounded-xl border min-w-0 transition-all ${
+                  rules.currentTurn === 'A'
+                    ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
+                    : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
                 }`}
               >
-                <Palette className="w-4 h-4" />
-              </button>
-            )}
+                <PlayerAvatar
+                  avatarId={pAInfo.avatar}
+                  customAvatarUrl={pAInfo.customAvatarUrl}
+                  frameId={pAInfo.frame}
+                  username={pAInfo.username}
+                  size="sm"
+                />
+                <div className="flex flex-col min-w-0 flex-1">
+                  <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate leading-tight">
+                    {teamACaption}
+                  </span>
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <RankShieldIcon tier={pARank.tier} className="w-2.5 h-2.5 shrink-0" />
+                    <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
+                      LV.{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}
+                    </span>
+                  </div>
+                  <div className="mt-1">{renderRemainingBalls(rules.groupA, rules.currentTurn === 'A', true)}</div>
+                </div>
+              </div>
 
-            {!isOnline && subMode === 'solo' && (
-              <button
-                type="button"
-                aria-label={t(lang, 'finishPractice')}
-                data-testid="finish-practice-btn"
-                onClick={handleFinishSoloPractice}
-                className="h-8 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-[11px] font-bold text-emerald-300 transition-colors flex items-center gap-1 shrink-0 cursor-pointer"
+              <div
+                data-testid="team-b-hud"
+                className={`flex items-center justify-end gap-1.5 px-2 py-1 rounded-xl border min-w-0 transition-all ${
+                  rules.currentTurn === 'B'
+                    ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80'
+                    : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
+                }`}
               >
-                <Flag className="w-3.5 h-3.5" />
-                <span className="hidden xl:inline">{t(lang, 'finishPractice')}</span>
-              </button>
-            )}
+                <div className="flex flex-col items-end min-w-0 flex-1">
+                  <div className="flex items-center justify-end gap-1 w-full min-w-0">
+                    {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                      <span
+                        data-testid="team-b-bot-badge"
+                        className="px-1 rounded bg-amber-400/20 border border-amber-400/45 text-[7px] font-mono-tabular font-black text-amber-300 uppercase shrink-0"
+                      >
+                        BOT
+                      </span>
+                    )}
+                    <span className="text-[11px] font-display font-bold text-[#f8f5ee] truncate leading-tight">
+                      {teamBCaption}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <span className="text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
+                      LV.{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}
+                    </span>
+                    {pBRank && <RankShieldIcon tier={pBRank.tier} className="w-2.5 h-2.5 shrink-0" />}
+                  </div>
+                  <div className="mt-1 flex justify-end">
+                    {renderRemainingBalls(rules.groupB, rules.currentTurn === 'B', true)}
+                  </div>
+                </div>
+                <PlayerAvatar
+                  avatarId={pBInfo.avatar}
+                  customAvatarUrl={pBInfo.customAvatarUrl}
+                  frameId={pBInfo.frame}
+                  username={pBInfo.username}
+                  size="sm"
+                />
+              </div>
+            </div>
+          </div>
 
-            {!isOnline && (
-              <button
-                type="button"
-                aria-label={lang === 'id' ? 'Susun Ulang Bola' : 'Rerack Balls'}
-                onClick={resetPracticeMatch}
-                data-testid="rerack-btn"
-                className="w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-amber-400 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+          {/* Row 2: Match Info + Turn Indicator + Compact Secondary Dock */}
+          <div className="flex items-center justify-between gap-1.5 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <div className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#131622] border border-amber-400/20 shrink-0">
+                <Coins className="w-3 h-3 text-amber-400 shrink-0" />
+                <span className="font-mono-tabular font-black text-[10px] text-[#f8f5ee]">
+                  {gameModeBadgeLabel}
+                </span>
+                {subMode !== 'solo' && rules.phase !== 'gameover' && (
+                  <span
+                    data-testid="turn-timer"
+                    aria-label={t(lang, 'turnTimer')}
+                    className={`ml-0.5 px-1.5 py-0.2 rounded font-mono-tabular font-black text-[10px] ${
+                      secondsLeft <= 5
+                        ? 'bg-red-700 text-white animate-pulse'
+                        : secondsLeft <= 10
+                          ? 'bg-amber-400 text-zinc-950'
+                          : 'bg-white/[0.08] text-zinc-100'
+                    }`}
+                  >
+                    {simulating ? '..' : `${secondsLeft}s`}
+                  </span>
+                )}
+              </div>
+              <span
+                data-testid="turn-indicator"
+                className={`text-[10px] font-bold truncate ${
+                  timeoutFlash || rules.foulReason
+                    ? 'text-amber-300'
+                    : rules.ballInHand
+                      ? 'text-sky-300'
+                      : 'text-[#e5d5b3]'
+                }`}
               >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-            )}
+                {rules.ballInHand && !timeoutFlash && !rules.foulReason
+                  ? 'Ball in Hand'
+                  : activeStatusBanner}
+              </span>
+            </div>
 
+            {renderSecondaryUtilityCluster(true)}
+          </div>
+        </header>
+      ) : (
+        /* Modern Luxury Mafia Broadcast Top HUD (Desktop) */
+        <header className="relative z-20 px-5 py-2 bg-gradient-to-b from-[#161824] via-[#0d0f17] to-[#07080d] border-b border-amber-400/25 shadow-[0_12px_32px_rgba(0,0,0,0.78),inset_0_-1px_0_rgba(251,191,36,0.12)] flex items-center justify-between gap-2 shrink-0">
+          {/* Left Zone: Exit Button + Team A Mafia Player Plate */}
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <button
               type="button"
-              data-testid="match-chat-btn"
-              aria-label={t(lang, 'reactionsChatTitle')}
-              onClick={() => {
-                audioEngine.playClick();
-                setChatOpen((o) => !o);
-                setControlsGuideOpen(false);
-                setCustomizerOpen(false);
-              }}
-              className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
-                chatOpen
-                  ? 'bg-amber-400/20 text-amber-300 border border-amber-400/45'
-                  : 'bg-white/[0.04] hover:bg-white/[0.1] text-amber-400 hover:text-amber-300'
+              aria-label={lang === 'id' ? 'Keluar ke Beranda' : 'Exit to Main Menu'}
+              onClick={handleExitMatch}
+              className="w-10 h-10 rounded-xl neu-btn-crimson flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+
+            <div
+              data-testid="team-a-hud"
+              className={`relative flex items-center gap-3 px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
+                rules.currentTurn === 'A'
+                  ? 'bg-gradient-to-r from-[#262119] via-[#171a26] to-[#11141d] border-amber-400/80 animate-turn-spotlight'
+                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
               }`}
             >
-              <MessageSquare className="w-4 h-4" />
-            </button>
+              <div className="flex items-center gap-1 shrink-0">
+                {is2v2 ? (
+                  <>
+                    <div className={activeSeatIndex === 0 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
+                      <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="sm" />
+                    </div>
+                    {pA2Info && (
+                      <div className={activeSeatIndex === 2 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                        <PlayerAvatar avatarId={pA2Info.avatar} customAvatarUrl={pA2Info.customAvatarUrl} frameId={pA2Info.frame} username={pA2Info.username} size="sm" />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <PlayerAvatar avatarId={pAInfo.avatar} customAvatarUrl={pAInfo.customAvatarUrl} frameId={pAInfo.frame} username={pAInfo.username} size="md" />
+                )}
+              </div>
 
-            <button
-              type="button"
-              aria-label={settings.sfxEnabled ? 'Mute Audio' : 'Unmute Audio'}
-              onClick={() => onUpdateSettings({ ...settings, sfxEnabled: !settings.sfxEnabled })}
-              className="hidden sm:inline-flex w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300 items-center justify-center transition-colors shrink-0 cursor-pointer"
-            >
-              {settings.sfxEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-
-            {fullscreenSupported && (
-              <button
-                type="button"
-                data-testid="fullscreen-toggle-btn"
-                aria-label={
-                  isFullscreen
-                    ? `${t(lang, 'exitFullscreen')} (${t(lang, 'escToExit')})`
-                    : t(lang, 'fullscreen')
-                }
-                title={
-                  isFullscreen
-                    ? `${t(lang, 'exitFullscreen')} (${t(lang, 'escToExit')})`
-                    : `${t(lang, 'fullscreen')} (${t(lang, 'escToExit')})`
-                }
-                onClick={() => {
-                  audioEngine.playClick();
-                  void toggleFullscreen();
-                }}
-                className="w-8 h-8 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-zinc-200 hover:text-amber-300 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-              >
-                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
-              </button>
-            )}
-          </div>
-
-          <div className="hidden lg:block pl-1 shrink-0">
-            <SpinControl
-              variant="compact"
-              language={lang}
-              spinX={spinX}
-              spinY={spinY}
-              disabled={!canShoot}
-              onChange={handleSpinChangeWithSync}
-            />
-          </div>
-        </div>
-      </header>
-
-      {/* Main Playfield Viewport (>=85% unobstructed area) */}
-      <main className="relative z-10 flex-1 grid grid-cols-2 grid-rows-[1fr_auto] sm:flex sm:flex-row items-center justify-between p-1 sm:p-2 gap-1.5 sm:gap-2.5 overflow-hidden">
-        {/* Left Precision Fine-Aim Micro Adjuster (bottom-left on mobile, left dock on desktop) */}
-        <div className="col-start-1 row-start-2 justify-self-start self-end sm:self-center sm:order-1 flex flex-col items-center justify-center gap-1.5 pl-1 pb-1 sm:pb-0 z-10 shrink-0">
-          <div className="flex flex-row sm:flex-col items-center gap-2 sm:gap-1.5 bg-[#0e1015]/95 border border-white/15 rounded-2xl px-3 py-1.5 sm:p-2 shadow-2xl">
-            <Crosshair className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <button
-              type="button"
-              aria-label={lang === 'id' ? 'Geser Bidikan Kiri' : 'Aim Fine Left'}
-              disabled={!canShoot}
-              onPointerDown={() => startFineHold(-1)}
-              onPointerUp={stopFineHold}
-              onPointerLeave={stopFineHold}
-              onPointerCancel={stopFineHold}
-              className="w-8 h-8 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <div className="text-[10px] sm:text-[9px] font-mono-tabular text-amber-300 font-bold leading-none py-0.5 min-w-[28px] text-center">
-              {Math.round((((aimAngle * 180) / Math.PI) % 360 + 360) % 360)}°
+              <div className="flex flex-col items-start gap-1 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <RankShieldIcon tier={pARank.tier} className="w-3.5 h-3.5" />
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
+                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                    <span>{activeSeatIndex === 2 && pA2Info ? pA2Info.level : pAInfo.level}</span>
+                  </span>
+                  <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[150px] tracking-wide">
+                    {teamACaption}
+                  </span>
+                </div>
+                {renderRemainingBalls(rules.groupA, rules.currentTurn === 'A')}
+              </div>
             </div>
-            <button
-              type="button"
-              aria-label={lang === 'id' ? 'Geser Bidikan Kanan' : 'Aim Fine Right'}
-              disabled={!canShoot}
-              onPointerDown={() => startFineHold(1)}
-              onPointerUp={stopFineHold}
-              onPointerLeave={stopFineHold}
-              onPointerCancel={stopFineHold}
-              className="w-8 h-8 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors"
+          </div>
+
+          {/* Center Zone: Brushed Brass Medallion + Clock + Turn Status */}
+          <div className="flex flex-col items-center justify-center text-center min-w-0 px-2 shrink-0">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-gradient-to-b from-[#171a27] to-[#0d0f16] border border-amber-400/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_4px_12px_rgba(0,0,0,0.45)]">
+              <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-400/15 border border-amber-400/35 text-amber-300">
+                <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="font-mono-tabular font-black text-xs tracking-wide text-[#f8f5ee]">
+                  {gameModeBadgeLabel}
+                </span>
+              </div>
+
+              {subMode !== 'solo' && rules.phase !== 'gameover' && (
+                <div
+                  data-testid="turn-timer"
+                  aria-label={t(lang, 'turnTimer')}
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded-lg border font-mono-tabular font-black text-xs transition-colors ${
+                    secondsLeft <= 5
+                      ? 'bg-red-700 border-red-300 text-white animate-pulse'
+                      : secondsLeft <= 10
+                        ? 'bg-amber-400 border-amber-200 text-zinc-950'
+                        : 'bg-white/[0.06] border-white/15 text-zinc-100'
+                  }`}
+                >
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span>{simulating ? '..' : `${secondsLeft}s`}</span>
+                </div>
+              )}
+
+              {isOnline && (
+                <div
+                  data-testid="online-signal-badge"
+                  title={
+                    isOnlineRanked
+                      ? t(lang, 'rankedRefereeBadge')
+                      : onlineMatch?.realtimeSync
+                        ? 'Live Cloud Sync'
+                        : isOnlineBotMatch
+                          ? 'Calibrated Arena Bot'
+                          : 'Supabase Match'
+                  }
+                  className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-black/40 border border-white/10 font-mono-tabular font-bold text-[10px] text-zinc-200"
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isOnlineRanked
+                        ? rankedSyncing
+                          ? 'bg-sky-400 animate-pulse'
+                          : 'bg-emerald-400'
+                        : onlineMatch?.realtimeSync
+                          ? 'bg-emerald-400'
+                          : 'bg-amber-400'
+                    }`}
+                  />
+                  <span>
+                    {isOnlineRanked ? 'REF V2' : onlineMatch?.realtimeSync ? 'SYNC' : isOnlineBotMatch ? 'BOT' : 'LIVE'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div
+              data-testid="turn-indicator"
+              className={`text-[11px] font-bold truncate max-w-[300px] mt-1 tracking-wide ${
+                timeoutFlash || rules.foulReason
+                  ? 'text-amber-300'
+                  : rules.ballInHand
+                    ? 'text-sky-300'
+                    : 'text-[#e5d5b3]'
+              }`}
             >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <span className="text-[9px] uppercase tracking-wider text-zinc-400 font-bold">
-              Fine
+              {activeStatusBanner}
+            </div>
+          </div>
+
+          {/* Right Zone: Team B Mafia Player Plate + Utility Control Dock + Desktop Spin Dial */}
+          <div className="flex items-center justify-end gap-2.5 min-w-0 flex-1">
+            <div
+              data-testid="team-b-hud"
+              className={`relative flex items-center gap-3 px-3.5 py-1.5 rounded-2xl border transition-all min-w-0 ${
+                rules.currentTurn === 'B'
+                  ? 'bg-gradient-to-l from-[#2d161d] via-[#1f1419] to-[#131016] border-rose-400/80 shadow-[0_0_24px_rgba(239,68,68,0.28),inset_0_1px_0_rgba(255,255,255,0.14)]'
+                  : 'bg-[#0d0f16]/95 border-white/10 opacity-85'
+              }`}
+            >
+              <div className="flex flex-col items-end gap-1 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {(activeSeatIndex === 3 && pB2Info ? pB2Info.isBot : pBInfo.isBot) && (
+                    <span
+                      data-testid="team-b-bot-badge"
+                      className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-400/45 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 uppercase shrink-0"
+                    >
+                      <Bot className="w-2.5 h-2.5" />
+                      <span>BOT</span>
+                    </span>
+                  )}
+                  <span className="text-xs font-display font-bold text-[#f8f5ee] truncate max-w-[150px] tracking-wide">
+                    {teamBCaption}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-400/15 border border-amber-300/35 text-[9px] font-mono-tabular font-black text-amber-300 inline-flex items-center gap-0.5 shrink-0">
+                    <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
+                    <span>{activeSeatIndex === 3 && pB2Info ? pB2Info.level : pBInfo.level}</span>
+                  </span>
+                  {pBRank && <RankShieldIcon tier={pBRank.tier} className="w-3.5 h-3.5" />}
+                </div>
+                <div className="flex justify-end">{renderRemainingBalls(rules.groupB, rules.currentTurn === 'B')}</div>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                {is2v2 ? (
+                  <>
+                    <div className={activeSeatIndex === 1 ? 'ring-2 ring-amber-300 rounded-full' : ''}>
+                      <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="sm" />
+                    </div>
+                    {pB2Info && (
+                      <div className={activeSeatIndex === 3 ? 'ring-2 ring-amber-300 rounded-full' : 'opacity-80'}>
+                        <PlayerAvatar avatarId={pB2Info.avatar} customAvatarUrl={pB2Info.customAvatarUrl} frameId={pB2Info.frame} username={pB2Info.username} size="sm" />
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <PlayerAvatar avatarId={pBInfo.avatar} customAvatarUrl={pBInfo.customAvatarUrl} frameId={pBInfo.frame} username={pBInfo.username} size="md" />
+                )}
+              </div>
+            </div>
+
+            {renderSecondaryUtilityCluster(false)}
+
+            <div className="pl-1 shrink-0">
+              <SpinControl
+                variant="compact"
+                language={lang}
+                spinX={spinX}
+                spinY={spinY}
+                disabled={!canShoot}
+                onChange={handleSpinChangeWithSync}
+              />
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* Portrait Mode Recommendation Strip (unobtrusive, dismissible, never overlaps table) */}
+      {isMobilePortrait && !rotateHintDismissed && (
+        <div
+          data-testid="portrait-landscape-hint"
+          className="relative z-20 mx-2 mt-1.5 px-2.5 py-1.5 rounded-xl bg-[#121521]/95 border border-amber-400/30 flex items-center justify-between gap-2 shrink-0 shadow-lg"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <RotateCw className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="text-[11px] font-medium text-amber-100/90 leading-snug truncate">
+              {t(lang, 'rotateToLandscapeHint')}
             </span>
           </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                audioEngine.playClick();
+                void toggleFullscreen();
+              }}
+              className="px-2 py-1 rounded-lg bg-amber-400/20 border border-amber-400/45 text-[10px] font-bold text-amber-200 hover:bg-amber-400/30 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {t(lang, 'rotateToLandscapeAction')}
+            </button>
+            <button
+              type="button"
+              aria-label={lang === 'id' ? 'Tutup saran' : 'Dismiss tip'}
+              onClick={() => setRotateHintDismissed(true)}
+              className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
+      )}
 
-        {/* Center Billiard Table Canvas with External Bottom Ball Return Channel */}
-        <div className="col-span-2 row-start-1 sm:order-2 flex-1 w-full h-full flex items-center justify-center min-w-0 min-h-0">
+      {/* Main Playfield Viewport (>=85% unobstructed area) */}
+      <main
+        className={`relative z-10 flex-1 overflow-hidden ${
+          isMobilePortrait
+            ? 'flex flex-col items-stretch justify-between px-2 py-1.5 gap-1.5'
+            : isMobileLandscape
+              ? 'flex flex-row items-center justify-between px-1.5 py-1 gap-1.5'
+              : 'flex flex-row items-center justify-between p-2 gap-2.5'
+        }`}
+      >
+        {/* Left Control Rail (Mobile Landscape & Desktop) */}
+        {!isMobilePortrait && (
+          <div
+            data-testid="left-controls-dock"
+            className={`flex flex-col items-center justify-center z-10 shrink-0 ${
+              isMobileLandscape ? 'gap-1.5 pl-0.5' : 'gap-2 pl-1'
+            }`}
+          >
+            {isMobileLandscape && (
+              <SpinControl
+                variant="compact"
+                language={lang}
+                spinX={spinX}
+                spinY={spinY}
+                disabled={!canShoot}
+                onChange={handleSpinChangeWithSync}
+              />
+            )}
+
+            <div
+              className={`flex flex-col items-center bg-[#0e1015]/95 border border-white/15 rounded-2xl shadow-2xl ${
+                isMobileLandscape ? 'gap-1 p-1.5' : 'gap-1.5 p-2'
+              }`}
+            >
+              <Crosshair className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <button
+                type="button"
+                aria-label={lang === 'id' ? 'Geser Bidikan Kiri' : 'Aim Fine Left'}
+                disabled={!canShoot}
+                onPointerDown={() => startFineHold(-1)}
+                onPointerUp={stopFineHold}
+                onPointerLeave={stopFineHold}
+                onPointerCancel={stopFineHold}
+                className={`${
+                  isMobileLandscape ? 'w-9 h-9' : 'w-8 h-8'
+                } rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors`}
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <div className="text-[9px] font-mono-tabular text-amber-300 font-bold leading-none py-0.5 min-w-[28px] text-center">
+                {Math.round((((aimAngle * 180) / Math.PI) % 360 + 360) % 360)}°
+              </div>
+              <button
+                type="button"
+                aria-label={lang === 'id' ? 'Geser Bidikan Kanan' : 'Aim Fine Right'}
+                disabled={!canShoot}
+                onPointerDown={() => startFineHold(1)}
+                onPointerUp={stopFineHold}
+                onPointerLeave={stopFineHold}
+                onPointerCancel={stopFineHold}
+                className={`${
+                  isMobileLandscape ? 'w-9 h-9' : 'w-8 h-8'
+                } rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <span className="text-[8px] uppercase tracking-wider text-zinc-400 font-bold">
+                Fine
+              </span>
+            </div>
+
+            {isMobileLandscape && rules.ballInHand && !simulating && canShoot && (
+              <span className="px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/45 text-[8px] font-extrabold text-sky-200 tracking-wide uppercase">
+                BIH
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Center Billiard Table Canvas */}
+        <div
+          className={`flex-1 w-full flex items-center justify-center min-w-0 min-h-0 ${
+            isMobilePortrait ? '' : 'h-full'
+          }`}
+        >
           <BilliardCanvas
             ballsRef={ballsRef}
             pendingEventsRef={pendingEventsRef}
@@ -3902,8 +4276,94 @@ export const GameView: React.FC<GameViewProps> = ({
             phaseLabel={rules.phase}
             pocketedObjectBalls={pocketedObjectBalls}
             isRanked={isOnlineRanked}
+            layoutMode={layoutMode}
           />
         </div>
+
+        {/* Right Perimeter Power Bar (Mobile Landscape & Desktop) */}
+        {!isMobilePortrait && (
+          <div
+            data-testid="right-controls-dock"
+            className={`flex items-center z-10 shrink-0 ${isMobileLandscape ? 'pr-0.5' : 'pr-1'}`}
+          >
+            <PowerBar
+              disabled={!canShoot}
+              power={power}
+              layoutMode={layoutMode}
+              onPowerChange={handlePowerChangeWithSync}
+              onShoot={handleShoot}
+            />
+          </div>
+        )}
+
+        {/* Ergonomic Bottom Thumb Dock (Mobile Portrait Only) */}
+        {isMobilePortrait && (
+          <div
+            data-testid="portrait-bottom-dock"
+            className="w-full flex items-end justify-between gap-2 px-1 pb-1 shrink-0 z-10"
+          >
+            <div className="flex flex-col items-start gap-1.5 min-w-0">
+              <div className="flex items-center gap-2 text-[10px] font-semibold text-zinc-300 px-1">
+                <span className="truncate max-w-[140px] text-amber-200">{activeCueLabel}</span>
+                {rules.ballInHand && !simulating && canShoot && (
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-[9px] font-bold text-sky-200">
+                    Ball in Hand
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <SpinControl
+                  variant="compact"
+                  language={lang}
+                  spinX={spinX}
+                  spinY={spinY}
+                  disabled={!canShoot}
+                  onChange={handleSpinChangeWithSync}
+                />
+
+                <div className="flex items-center gap-1.5 bg-[#0e1015]/95 border border-white/15 rounded-2xl px-2.5 py-1.5 shadow-2xl">
+                  <Crosshair className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <button
+                    type="button"
+                    aria-label={lang === 'id' ? 'Geser Bidikan Kiri' : 'Aim Fine Left'}
+                    disabled={!canShoot}
+                    onPointerDown={() => startFineHold(-1)}
+                    onPointerUp={stopFineHold}
+                    onPointerLeave={stopFineHold}
+                    onPointerCancel={stopFineHold}
+                    className="w-9 h-9 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <div className="text-[10px] font-mono-tabular text-amber-300 font-bold leading-none min-w-[30px] text-center">
+                    {Math.round((((aimAngle * 180) / Math.PI) % 360 + 360) % 360)}°
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={lang === 'id' ? 'Geser Bidikan Kanan' : 'Aim Fine Right'}
+                    disabled={!canShoot}
+                    onPointerDown={() => startFineHold(1)}
+                    onPointerUp={stopFineHold}
+                    onPointerLeave={stopFineHold}
+                    onPointerCancel={stopFineHold}
+                    className="w-9 h-9 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <PowerBar
+              disabled={!canShoot}
+              power={power}
+              layoutMode="mobile-portrait"
+              onPowerChange={handlePowerChangeWithSync}
+              onShoot={handleShoot}
+            />
+          </div>
+        )}
 
         {/* Non-intrusive Ranked Referee Error / Sync Toast Banner */}
         {isOnlineRanked && (rankedError || rankedSyncing) && !resultSummary && (
@@ -3938,8 +4398,8 @@ export const GameView: React.FC<GameViewProps> = ({
 
         {/* In-Game Controls Guide Popover (zero backdrop-blur) */}
         {controlsGuideOpen && (
-          <div className="animate-popover-in absolute top-2 right-3 z-30 w-80">
-            <div className="liquid-metal-border w-full bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-2.5">
+          <div className="animate-popover-in absolute top-2 right-3 z-30 w-72 sm:w-80">
+            <div className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <span className="text-xs font-extrabold text-zinc-100">
                   {t(lang, 'controlsGuideTitle')}
@@ -3991,10 +4451,172 @@ export const GameView: React.FC<GameViewProps> = ({
           </div>
         )}
 
+        {/* In-Game Quick Match Settings Popover (zero backdrop-blur) */}
+        {matchSettingsOpen && (
+          <div className="animate-popover-in absolute top-2 right-3 z-30 w-72 sm:w-80">
+            <div
+              data-testid="ingame-settings-popover"
+              className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                <span className="text-xs font-extrabold text-zinc-100">
+                  {t(lang, 'matchSettingsTitle')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMatchSettingsOpen(false)}
+                  className="text-xs font-bold text-amber-300 hover:text-amber-200 cursor-pointer"
+                >
+                  {lang === 'id' ? 'Selesai' : 'Done'}
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-zinc-300 font-semibold">{t(lang, 'controlSensitivity')}</span>
+                  <span className="font-mono-tabular text-amber-300 font-bold">
+                    {settings.sensitivity.toFixed(1)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min="0.4"
+                  max="2.0"
+                  step="0.1"
+                  value={settings.sensitivity}
+                  onChange={(e) =>
+                    onUpdateSettings({ ...settings, sensitivity: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <span className="text-[11px] text-zinc-300 font-semibold">{t(lang, 'aimGuide')}</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, aimGuide: 'standard' })}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      (settings.aimGuide || 'pro') === 'standard'
+                        ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                        : 'bg-[#0b0c10] border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {t(lang, 'aimGuideStandard')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, aimGuide: 'pro' })}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      (settings.aimGuide || 'pro') === 'pro'
+                        ? 'bg-amber-400/20 border-amber-400/60 text-amber-200'
+                        : 'bg-[#0b0c10] border-white/10 text-zinc-400'
+                    }`}
+                  >
+                    {t(lang, 'aimGuidePro')}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => onUpdateSettings({ ...settings, sfxEnabled: !settings.sfxEnabled })}
+                  className={`py-1.5 px-2 rounded-lg font-bold border transition-colors cursor-pointer ${
+                    settings.sfxEnabled
+                      ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                      : 'bg-[#0b0c10] border-white/10 text-zinc-400'
+                  }`}
+                >
+                  {t(lang, 'soundEffects')}: {settings.sfxEnabled ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({ ...settings, vibrationEnabled: !settings.vibrationEnabled })
+                  }
+                  className={`py-1.5 px-2 rounded-lg font-bold border transition-colors cursor-pointer ${
+                    settings.vibrationEnabled
+                      ? 'bg-emerald-500/15 border-emerald-400/45 text-emerald-200'
+                      : 'bg-[#0b0c10] border-white/10 text-zinc-400'
+                  }`}
+                >
+                  {t(lang, 'vibration')}: {settings.vibrationEnabled ? 'ON' : 'OFF'}
+                </button>
+              </div>
+
+              {(isMobileLandscape || isMobilePortrait) && (
+                <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-1.5 text-[11px]">
+                  <button
+                    type="button"
+                    data-testid="controls-guide-btn"
+                    onClick={() => {
+                      audioEngine.playClick();
+                      setMatchSettingsOpen(false);
+                      setControlsGuideOpen(true);
+                    }}
+                    className="py-1.5 px-2 rounded-lg font-bold border border-white/10 bg-[#0b0c10] text-zinc-200 hover:border-amber-400/40 flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-amber-300" />
+                    <span>{t(lang, 'controlsGuideTitle')}</span>
+                  </button>
+
+                  {!isOnline && onQuickEquip && (
+                    <button
+                      type="button"
+                      data-testid="ingame-customizer-btn"
+                      onClick={() => {
+                        audioEngine.playClick();
+                        setMatchSettingsOpen(false);
+                        setCustomizerOpen(true);
+                      }}
+                      className="py-1.5 px-2 rounded-lg font-bold border border-white/10 bg-[#0b0c10] text-zinc-200 hover:border-amber-400/40 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Palette className="w-3.5 h-3.5 text-amber-300" />
+                      <span>{lang === 'id' ? 'Meja & Stik' : 'Table & Cue'}</span>
+                    </button>
+                  )}
+
+                  {!isOnline && (
+                    <button
+                      type="button"
+                      data-testid="rerack-btn"
+                      onClick={() => {
+                        setMatchSettingsOpen(false);
+                        resetPracticeMatch();
+                      }}
+                      className="py-1.5 px-2 rounded-lg font-bold border border-white/10 bg-[#0b0c10] text-amber-300 hover:border-amber-400/40 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{lang === 'id' ? 'Susun Ulang' : 'Rerack'}</span>
+                    </button>
+                  )}
+
+                  {!isOnline && subMode === 'solo' && (
+                    <button
+                      type="button"
+                      data-testid="finish-practice-btn"
+                      onClick={() => {
+                        setMatchSettingsOpen(false);
+                        handleFinishSoloPractice();
+                      }}
+                      className="py-1.5 px-2 rounded-lg font-bold border border-emerald-400/35 bg-emerald-500/15 text-emerald-200 flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>{t(lang, 'finishPractice')}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Live In-Game Table, Cue & Venue Customizer Popover (only owned items selectable) */}
         {!isOnline && customizerOpen && onQuickEquip && (
-          <div className="animate-popover-in absolute top-2 right-3 z-30 w-80">
-            <div className="liquid-metal-border w-full max-h-[72dvh] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3">
+          <div className="animate-popover-in absolute top-2 right-3 z-30 w-72 sm:w-80">
+            <div className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <span className="text-xs font-extrabold text-zinc-100">
                   {lang === 'id' ? 'Meja, Stik & Suasana' : 'Table, Cue & Venue'}
@@ -4073,16 +4695,6 @@ export const GameView: React.FC<GameViewProps> = ({
           </div>
         )}
 
-        {/* Right Perimeter: Tall Precision Cue Power Bar (bottom-right on mobile, right dock on desktop) */}
-        <div className="col-start-2 row-start-2 justify-self-end self-end sm:self-center sm:order-3 flex items-center pr-1 pb-1 sm:pb-0 z-10">
-          <PowerBar
-            disabled={!canShoot}
-            power={power}
-            onPowerChange={handlePowerChangeWithSync}
-            onShoot={handleShoot}
-          />
-        </div>
-
         {/* Non-Intrusive Self Reaction / Speech Bubble (Anchored cleanly under Team A HUD) */}
         {selfBubble && (
           <div
@@ -4149,7 +4761,7 @@ export const GameView: React.FC<GameViewProps> = ({
           <div className="animate-popover-in absolute top-2 right-3 z-30 w-[276px] sm:w-[296px]">
             <div
               data-testid="match-chat-popover"
-              className="liquid-metal-border w-full bg-[#101219] text-zinc-100 rounded-2xl p-3 shadow-[0_20px_48px_rgba(0,0,0,0.85)] space-y-2.5"
+              className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 rounded-2xl p-3 shadow-[0_20px_48px_rgba(0,0,0,0.85)] space-y-2.5"
             >
             <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
               <span className="text-xs font-display font-black tracking-wide text-[#f8f5ee] truncate">
@@ -4291,14 +4903,6 @@ export const GameView: React.FC<GameViewProps> = ({
           </div>
         )}
       </main>
-
-      {/* Mobile bottom warning for foul notification */}
-      {rules.foulReason && !resultSummary && (
-        <div className="sm:hidden px-3 py-1 bg-rose-950/90 border-t border-rose-500/40 text-[11px] text-rose-200 flex items-center justify-center gap-1.5">
-          <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-          <span>{rules.foulReason}</span>
-        </div>
-      )}
 
       {/* Match Result Modal */}
       {resultSummary && (

@@ -11,6 +11,7 @@ import {
 } from '../game/constants.ts';
 import { computeAimPrediction, findSafeCueBallSpot, isValidCueBallPlacement } from '../game/physics.ts';
 import type { BallState, BallSuit, GameVariant, PhysicsEvent, UserSettings } from '../game/types.ts';
+import { computeCanvasFitDimensions, type ViewportPlayLayout } from '../game/viewportLayout.ts';
 
 const RAIL_PAD = 64;
 const LOGICAL_W = TABLE_WIDTH + RAIL_PAD * 2;
@@ -72,6 +73,7 @@ export interface BilliardCanvasProps {
   phaseLabel: string;
   pocketedObjectBalls?: number[];
   isRanked?: boolean;
+  layoutMode?: ViewportPlayLayout;
 }
 
 export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
@@ -111,6 +113,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   phaseLabel,
   pocketedObjectBalls = [],
   isRanked = false,
+  layoutMode = 'desktop',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -164,6 +167,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     equippedTableId,
     equippedEffectId,
     isRanked,
+    layoutMode,
     settings,
     onAimChange,
     onPlaceCueBall,
@@ -195,6 +199,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     equippedTableId,
     equippedEffectId,
     isRanked,
+    layoutMode,
     settings,
     onAimChange,
     onPlaceCueBall,
@@ -420,7 +425,7 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     kickRenderRef.current();
   };
 
-  // ResizeObserver for crisp DPR sizing
+  // ResizeObserver + orientation/fullscreen listeners for crisp aspect-locked DPR sizing
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -428,36 +433,34 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
 
     const updateSize = () => {
       const cw = container.clientWidth;
-      const isWide = cw >= 520;
-      const reserveRight = isWide ? 36 : 0;
-      const reserveBottom = isWide ? 2 : 24;
-      const availW = Math.max(160, cw - reserveRight);
-      const ch = Math.max(120, container.clientHeight - reserveBottom);
-      if (availW <= 0 || ch <= 0) return;
-      const aspect = LOGICAL_W / LOGICAL_H;
-      let drawW = availW;
-      let drawH = availW / aspect;
-      if (drawH > ch) {
-        drawH = ch;
-        drawW = ch * aspect;
-      }
+      const ch = container.clientHeight;
+      if (cw <= 0 || ch <= 0) return;
+      const fit = computeCanvasFitDimensions({
+        containerWidth: cw,
+        containerHeight: ch,
+        logicalWidth: LOGICAL_W,
+        logicalHeight: LOGICAL_H,
+        layoutMode: propsRef.current.layoutMode,
+      });
+      const drawW = fit.drawWidth;
+      const drawH = fit.drawHeight;
       const dpr = Math.min(
         window.devicePixelRatio || 1,
         propsRef.current.settings.graphicsQuality === 'low' ? 1 : 2,
       );
       const nextW = Math.max(1, Math.floor(drawW * dpr));
       const nextH = Math.max(1, Math.floor(drawH * dpr));
-      const nextStyleW = `${Math.floor(drawW)}px`;
-      const nextStyleH = `${Math.floor(drawH)}px`;
+      const nextStyleW = `${drawW}px`;
+      const nextStyleH = `${drawH}px`;
       if (canvas.style.width !== nextStyleW) canvas.style.width = nextStyleW;
       if (canvas.style.height !== nextStyleH) canvas.style.height = nextStyleH;
       if (chuteRef.current) {
-        if (isWide) {
+        if (fit.chutePlacement === 'right') {
           chuteRef.current.style.width = '';
-          chuteRef.current.style.height = `${Math.max(140, Math.floor(drawH * 0.8))}px`;
+          chuteRef.current.style.height = `${Math.max(110, Math.floor(drawH * 0.78))}px`;
         } else {
           chuteRef.current.style.height = '';
-          chuteRef.current.style.width = `${Math.min(Math.floor(drawW - 8), Math.max(150, Math.floor(drawW * 0.76)))}px`;
+          chuteRef.current.style.width = `${Math.min(Math.floor(drawW - 8), Math.max(150, Math.floor(drawW * 0.82)))}px`;
         }
       }
       if (canvas.width !== nextW || canvas.height !== nextH) {
@@ -468,15 +471,29 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
       kickRenderRef.current();
     };
 
+    let delayedTimer: number | null = null;
+    const delayedUpdate = () => {
+      updateSize();
+      if (delayedTimer !== null) window.clearTimeout(delayedTimer);
+      delayedTimer = window.setTimeout(updateSize, 140);
+    };
+
     updateSize();
     const ro = new ResizeObserver(updateSize);
     ro.observe(container);
     window.addEventListener('resize', updateSize);
+    window.addEventListener('orientationchange', delayedUpdate);
+    document.addEventListener('fullscreenchange', delayedUpdate);
+    document.addEventListener('webkitfullscreenchange', delayedUpdate);
     return () => {
+      if (delayedTimer !== null) window.clearTimeout(delayedTimer);
       ro.disconnect();
       window.removeEventListener('resize', updateSize);
+      window.removeEventListener('orientationchange', delayedUpdate);
+      document.removeEventListener('fullscreenchange', delayedUpdate);
+      document.removeEventListener('webkitfullscreenchange', delayedUpdate);
     };
-  }, []);
+  }, [layoutMode]);
 
   // Main 60fps Canvas Render Loop
   useEffect(() => {
@@ -1478,43 +1495,62 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   }, [pocketedObjectBalls]);
 
   const isId = settings.language === 'id';
+  const isPortraitLayout = layoutMode === 'mobile-portrait';
+  const isLandscapeMobile = layoutMode === 'mobile-landscape';
 
   return (
     <div
       ref={containerRef}
       className="w-full h-full flex items-center justify-center select-none touch-none"
     >
-      <div className="flex flex-col sm:flex-row items-center justify-center">
+      <div
+        className={`flex items-center justify-center ${
+          isPortraitLayout ? 'flex-col' : 'flex-row'
+        }`}
+      >
         <canvas
           ref={canvasRef}
           data-testid="billiard-canvas"
           data-turn={currentTurnLabel}
           data-phase={phaseLabel}
           data-simulating={isSimulating ? 'true' : 'false'}
+          data-layout={layoutMode}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
           onWheel={handleWheel}
-          className="rounded-3xl shadow-[0_24px_60px_rgba(6,7,10,0.68)] cursor-crosshair touch-none relative z-10"
+          className={`${
+            isLandscapeMobile ? 'rounded-2xl' : 'rounded-3xl'
+          } shadow-[0_24px_60px_rgba(6,7,10,0.68)] cursor-crosshair touch-none relative z-10`}
         />
 
-        {/* Desktop Right-Side Brushed Metallic Ball Return Rail / Mobile Compact Bottom Groove */}
+        {/* Right-Side Brushed Metallic Ball Return Rail (Desktop & Landscape) / Compact Bottom Groove (Portrait) */}
         <div
           ref={chuteRef}
           aria-label={isId ? 'Saluran Pengembali Bola' : 'Ball Return Channel'}
           data-testid="ball-return-chute"
-          className="relative z-0 -mt-1 sm:mt-0 sm:-ml-2 h-6 sm:h-auto sm:w-9 rounded-b-xl sm:rounded-b-2xl sm:rounded-r-2xl sm:rounded-tl-none px-2 sm:px-1 sm:py-2.5 flex sm:flex-col-reverse items-center justify-start gap-1 overflow-x-auto sm:overflow-x-hidden sm:overflow-y-auto bg-gradient-to-b sm:bg-gradient-to-r from-[#1d2028] via-[#0d0f15] to-[#1d2028] border border-zinc-400/25 shadow-[0_12px_28px_rgba(0,0,0,0.75),inset_0_2px_6px_rgba(0,0,0,0.85)]"
+          className={`relative z-0 flex items-center justify-start gap-1 bg-gradient-to-b from-[#1d2028] via-[#0d0f15] to-[#1d2028] border border-zinc-400/25 shadow-[0_12px_28px_rgba(0,0,0,0.75),inset_0_2px_6px_rgba(0,0,0,0.85)] ${
+            isPortraitLayout
+              ? '-mt-1 h-6 rounded-b-xl px-2 overflow-x-auto overflow-y-hidden'
+              : isLandscapeMobile
+                ? '-ml-1.5 w-7 rounded-r-xl px-0.5 py-2 flex-col-reverse overflow-x-hidden overflow-y-auto bg-gradient-to-r'
+                : '-ml-2 w-9 rounded-b-2xl rounded-r-2xl rounded-tl-none px-1 py-2.5 flex-col-reverse overflow-x-hidden overflow-y-auto bg-gradient-to-r'
+          }`}
         >
-          {/* Metallic Dual Guide Wire Accent (subtle hardware look like real return rails) */}
-          <div
-            aria-hidden="true"
-            className="hidden sm:block absolute inset-y-2.5 left-1.5 w-px bg-gradient-to-b from-zinc-400/45 via-zinc-300/20 to-zinc-400/45 pointer-events-none"
-          />
-          <div
-            aria-hidden="true"
-            className="hidden sm:block absolute inset-y-2.5 right-1.5 w-px bg-gradient-to-b from-zinc-400/45 via-zinc-300/20 to-zinc-400/45 pointer-events-none"
-          />
+          {/* Metallic Dual Guide Wire Accent */}
+          {!isPortraitLayout && (
+            <>
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-2.5 left-1.5 w-px bg-gradient-to-b from-zinc-400/45 via-zinc-300/20 to-zinc-400/45 pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-2.5 right-1.5 w-px bg-gradient-to-b from-zinc-400/45 via-zinc-300/20 to-zinc-400/45 pointer-events-none"
+              />
+            </>
+          )}
 
           {pocketedObjectBalls.map((n) => {
             const color = BALL_COLORS[n]?.base || '#fff';
@@ -1523,7 +1559,9 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
               <span
                 key={n}
                 title={`#${n}`}
-                className={`relative z-10 w-4 h-4 sm:w-5 sm:h-5 rounded-full border border-white/65 flex items-center justify-center text-[8px] sm:text-[9px] font-extrabold shrink-0 shadow-[inset_0_2px_3px_rgba(255,255,255,0.55),0_2px_5px_rgba(0,0,0,0.65)] ${
+                className={`relative z-10 ${
+                  isLandscapeMobile ? 'w-3.5 h-3.5 text-[7px]' : 'w-4 h-4 sm:w-5 sm:h-5 text-[8px] sm:text-[9px]'
+                } rounded-full border border-white/65 flex items-center justify-center font-extrabold shrink-0 shadow-[inset_0_2px_3px_rgba(255,255,255,0.55),0_2px_5px_rgba(0,0,0,0.65)] ${
                   isRolling ? 'ball-return-rolling' : ''
                 }`}
                 style={{

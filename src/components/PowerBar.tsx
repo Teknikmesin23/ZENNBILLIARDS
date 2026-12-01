@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { ViewportPlayLayout } from '../game/viewportLayout.ts';
 import { audioEngine } from '../services/audio.ts';
 
 interface PowerBarProps {
   disabled: boolean;
   power: number; // 0..1
+  layoutMode?: ViewportPlayLayout;
   onPowerChange: (power: number) => void;
   onShoot: (power: number) => void;
 }
@@ -11,6 +13,7 @@ interface PowerBarProps {
 export const PowerBar: React.FC<PowerBarProps> = ({
   disabled,
   power,
+  layoutMode = 'desktop',
   onPowerChange,
   onShoot,
 }) => {
@@ -37,8 +40,9 @@ export const PowerBar: React.FC<PowerBarProps> = ({
     const track = trackRef.current;
     if (!track) return 0;
     const height = track.getBoundingClientRect().height || 180;
+    const pullSpan = Math.max(96, height * 0.72);
     const delta = Math.max(0, clientY - startYRef.current);
-    return Math.max(0, Math.min(1, delta / (height * 0.72)));
+    return Math.max(0, Math.min(1, delta / pullSpan));
   };
 
   const maybePlayQuarterTick = (nextPower: number) => {
@@ -94,11 +98,27 @@ export const PowerBar: React.FC<PowerBarProps> = ({
   const pct = Math.round(power * 100);
   const isCancelZone = dragging && power < 0.04;
   const isMaxBreak = pct >= 90;
+  const isMobileLandscape = layoutMode === 'mobile-landscape';
+  const isMobilePortrait = layoutMode === 'mobile-portrait';
+
+  const barHeightClass = isMobileLandscape
+    ? 'w-11 h-[calc(100dvh-106px)] min-h-[156px] max-h-[280px] rounded-xl'
+    : isMobilePortrait
+      ? 'w-11 h-40 rounded-2xl'
+      : 'w-11 sm:w-12 h-44 sm:h-[360px] lg:h-[460px] max-h-[62dvh] rounded-2xl';
 
   return (
-    <div className="flex flex-col items-center gap-2 select-none touch-none pointer-events-auto">
+    <div
+      className={`flex flex-col items-center select-none touch-none pointer-events-auto ${
+        isMobileLandscape ? 'gap-1' : 'gap-2'
+      }`}
+    >
       <div
-        className={`text-[11px] sm:text-xs font-mono-tabular font-extrabold px-2.5 py-0.5 rounded-lg border transition-colors min-w-[48px] text-center shadow-md ${
+        className={`font-mono-tabular font-extrabold rounded-lg border transition-colors text-center shadow-md ${
+          isMobileLandscape
+            ? 'text-[10px] px-2 py-0.5 min-w-[44px]'
+            : 'text-[11px] sm:text-xs px-2.5 py-0.5 min-w-[48px]'
+        } ${
           isCancelZone
             ? 'bg-red-950/90 border-red-400/75 text-red-200'
             : isMaxBreak
@@ -137,7 +157,7 @@ export const PowerBar: React.FC<PowerBarProps> = ({
             onPowerChange(Math.max(0, power - 0.08));
           }
         }}
-        className={`relative w-11 sm:w-12 h-44 sm:h-[380px] lg:h-[460px] max-h-[62dvh] rounded-2xl border-[1.5px] overflow-hidden transition-colors cursor-grab active:cursor-grabbing shadow-[inset_0_4px_14px_rgba(0,0,0,0.85),0_14px_32px_rgba(0,0,0,0.78)] flex justify-center ${
+        className={`relative ${barHeightClass} border-[1.5px] overflow-hidden transition-colors cursor-grab active:cursor-grabbing shadow-[inset_0_4px_14px_rgba(0,0,0,0.85),0_14px_32px_rgba(0,0,0,0.78)] flex justify-center ${
           disabled
             ? 'bg-[#0d0f15] border-white/10 opacity-45 cursor-not-allowed'
             : isCancelZone

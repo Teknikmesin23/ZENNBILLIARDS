@@ -6,6 +6,13 @@ import {
 } from '../game/backgrounds.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
 import { calculateDailyRewardCoins } from '../game/dailyReward.ts';
+import {
+  applyLevelMilestonesToProfile,
+  getLevelFromLifetimeXp,
+  MAX_ACCOUNT_LEVEL,
+  normalizeClaimedLevelMilestones,
+  resolveLifetimeXpFromProfile,
+} from '../game/level.ts';
 import { sanitizePlayerLocation } from '../game/location.ts';
 import {
   formatPlayerId,
@@ -45,6 +52,8 @@ export interface SupabaseLocalProfileExtras {
   coinDelta?: number;
   level?: number;
   xp?: number;
+  lifetimeXp?: number;
+  claimedLevelMilestones?: number[];
   rating?: number;
   wins?: number;
   losses?: number;
@@ -262,14 +271,30 @@ export function mapProfileRowToUserProfile(
   const resolvedLastDailyClaim = hasRowVal('last_daily_claim', 'lastDailyClaim')
     ? String(row.last_daily_claim ?? row.lastDailyClaim ?? '')
     : (extras.lastDailyClaim ?? '');
-  const resolvedLevel = hasRowVal('level', 'level')
+  const rawLevel = hasRowVal('level', 'level')
     ? num('level', 'level', 1, 1)
     : (extras.level ?? 1);
-  const resolvedXp = hasRowVal('xp', 'xp')
+  const rawXp = hasRowVal('xp', 'xp')
     ? num('xp', 'xp', 0, 0)
     : (extras.xp ?? 0);
+  const rawLifetimeXp = hasRowVal('lifetime_xp', 'lifetimeXp')
+    ? num('lifetime_xp', 'lifetimeXp', 0, 0)
+    : extras.lifetimeXp;
+  const resolvedLifetimeXp = resolveLifetimeXpFromProfile({
+    lifetimeXp: rawLifetimeXp,
+    level: rawLevel,
+    xp: rawXp,
+  });
+  const resolvedLevel = Math.min(
+    MAX_ACCOUNT_LEVEL,
+    getLevelFromLifetimeXp(resolvedLifetimeXp),
+  );
+  const dbClaimedMilestones = row.claimed_level_milestones ?? row.claimedLevelMilestones;
+  const claimedLevelMilestones = normalizeClaimedLevelMilestones(
+    Array.isArray(dbClaimedMilestones) ? dbClaimedMilestones : extras.claimedLevelMilestones,
+  );
 
-  return {
+  const baseProfile: UserProfile = {
     uid,
     playerId,
     username,
@@ -286,7 +311,9 @@ export function mapProfileRowToUserProfile(
     equippedEffect: extras.equippedEffect || str('equipped_effect', 'equippedEffect', 'effect_classic'),
     ownedItems,
     level: resolvedLevel,
-    xp: resolvedXp,
+    xp: resolvedLifetimeXp,
+    lifetimeXp: resolvedLifetimeXp,
+    claimedLevelMilestones,
     coins: Math.max(0, baseCoins + coinDelta),
     rating: extras.rating ?? num('rating', 'rating', 1000, 100),
     rankPoints,
@@ -305,6 +332,8 @@ export function mapProfileRowToUserProfile(
     createdAt: toIsoTimestamp(row.created_at ?? row.createdAt, now),
     updatedAt: toIsoTimestamp(row.updated_at ?? row.updatedAt, now),
   };
+
+  return applyLevelMilestonesToProfile(baseProfile, resolvedLevel).profile;
 }
 
 export function mapSettingsRowToUserSettings(
@@ -419,6 +448,7 @@ export interface OnlineMatchSettlementResult {
   code?: string;
   serverVerified?: boolean;
   alreadySettled?: boolean;
+  won?: boolean;
   rpBefore?: number;
   rpAfter?: number;
   antiFarmDampened?: boolean;
@@ -428,6 +458,14 @@ export interface OnlineMatchSettlementResult {
   coinsDelta?: number;
   baseCoinsDelta?: number;
   betPotWon?: number;
+  xpEarned?: number;
+  lifetimeXp?: number;
+  previousLevel?: number;
+  level?: number;
+  newlyUnlockedMilestones?: number[];
+  claimedLevelMilestones?: number[];
+  ownedItems?: string[];
+  ownedBackgrounds?: ProfileBackgroundId[];
   error?: string;
 }
 
@@ -456,6 +494,7 @@ export function parseOnlineMatchSettlementPayload(data: unknown): OnlineMatchSet
     code,
     serverVerified,
     alreadySettled: Boolean(payload.already_settled),
+    won: typeof payload.won === 'boolean' ? payload.won : undefined,
     rpBefore: typeof payload.rp_before === 'number' ? payload.rp_before : undefined,
     rpAfter: typeof payload.rp_after === 'number' ? payload.rp_after : undefined,
     antiFarmDampened: typeof payload.anti_farm_dampened === 'boolean' ? payload.anti_farm_dampened : undefined,
@@ -466,6 +505,32 @@ export function parseOnlineMatchSettlementPayload(data: unknown): OnlineMatchSet
     baseCoinsDelta:
       typeof payload.base_coins_delta === 'number' ? payload.base_coins_delta : undefined,
     betPotWon: typeof payload.bet_pot_won === 'number' ? payload.bet_pot_won : undefined,
+    xpEarned:
+      typeof payload.xp_earned === 'number' && Number.isFinite(payload.xp_earned)
+        ? Math.max(0, Math.floor(payload.xp_earned))
+        : undefined,
+    lifetimeXp:
+      typeof payload.lifetime_xp === 'number' && Number.isFinite(payload.lifetime_xp)
+        ? Math.max(0, Math.floor(payload.lifetime_xp))
+        : undefined,
+    previousLevel:
+      typeof payload.previous_level === 'number' && Number.isFinite(payload.previous_level)
+        ? Math.max(1, Math.min(MAX_ACCOUNT_LEVEL, Math.floor(payload.previous_level)))
+        : undefined,
+    level:
+      typeof payload.level === 'number' && Number.isFinite(payload.level)
+        ? Math.max(1, Math.min(MAX_ACCOUNT_LEVEL, Math.floor(payload.level)))
+        : undefined,
+    newlyUnlockedMilestones: Array.isArray(payload.newly_unlocked_milestones)
+      ? normalizeClaimedLevelMilestones(payload.newly_unlocked_milestones)
+      : undefined,
+    claimedLevelMilestones: Array.isArray(payload.claimed_level_milestones)
+      ? normalizeClaimedLevelMilestones(payload.claimed_level_milestones)
+      : undefined,
+    ownedItems: Array.isArray(payload.owned_items) ? payload.owned_items.map(String) : undefined,
+    ownedBackgrounds: Array.isArray(payload.owned_backgrounds)
+      ? normalizeOwnedBackgrounds(payload.owned_backgrounds)
+      : undefined,
   };
 }
 
@@ -486,6 +551,10 @@ export interface StarterStateRpcResult {
   lastDailyClaim?: string;
   highestRankPoints?: number;
   claimedTierRewards: RankTier[];
+  level?: number;
+  xp?: number;
+  lifetimeXp?: number;
+  claimedLevelMilestones?: number[];
   error?: string;
 }
 
@@ -533,6 +602,18 @@ export function parseEnsureStarterStatePayload(data: unknown): StarterStateRpcRe
         ? Math.max(0, Math.floor(p.highest_rank_points))
         : undefined,
     claimedTierRewards: normalizeClaimedTierRewards(p.claimed_tier_rewards),
+    level:
+      typeof p.level === 'number' && Number.isFinite(p.level)
+        ? Math.max(1, Math.min(MAX_ACCOUNT_LEVEL, Math.floor(p.level)))
+        : undefined,
+    xp: typeof p.xp === 'number' && Number.isFinite(p.xp) ? Math.max(0, Math.floor(p.xp)) : undefined,
+    lifetimeXp:
+      typeof p.lifetime_xp === 'number' && Number.isFinite(p.lifetime_xp)
+        ? Math.max(0, Math.floor(p.lifetime_xp))
+        : undefined,
+    claimedLevelMilestones: Array.isArray(p.claimed_level_milestones)
+      ? normalizeClaimedLevelMilestones(p.claimed_level_milestones)
+      : undefined,
   };
 }
 

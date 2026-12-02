@@ -67,4 +67,36 @@ test('staked matches keep base match reward separate from 2x/4x bet pot winnings
   assert.equal(aborted.coinsEarned, 0);
   assert.equal(aborted.baseCoinsEarned, 0);
   assert.equal(aborted.betPotWon, 0);
+  assert.equal(aborted.xpEarned, 0);
+});
+
+test('XP is strictly Ranked-Only (verified online_ranked) and 0 for Quick Match / Practice / Friend Match / unverified', () => {
+  for (const mode of ['practice', 'quick_match', 'private_room'] as const) {
+    const res = computeCalibratedMatchBreakdown({
+      won: true,
+      entryFee: 0,
+      shots: 10,
+      gameMode: mode,
+      serverVerified: true,
+    });
+    assert.equal(res.xpEarned, 0, `${mode} must grant 0 XP`);
+  }
+
+  const unverifiedRanked = computeCalibratedMatchBreakdown({
+    won: true,
+    entryFee: 0,
+    shots: 10,
+    gameMode: 'online_ranked',
+    serverVerified: false,
+  });
+  assert.equal(unverifiedRanked.xpEarned, 0, 'unverified online_ranked must grant 0 XP');
+
+  const verifiedRanked = computeCalibratedMatchBreakdown({
+    won: true,
+    entryFee: 0,
+    shots: 10,
+    gameMode: 'online_ranked',
+    serverVerified: true,
+  });
+  assert.ok(verifiedRanked.xpEarned > 0, 'verified online_ranked grants XP');
 });

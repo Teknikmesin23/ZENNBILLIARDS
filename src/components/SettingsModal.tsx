@@ -180,7 +180,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -188,8 +188,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         className="w-full max-w-xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
-          <h2 className="font-display text-xl font-black text-[#f8f5ee]">{t(lang, 'settings')}</h2>
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
+          <h2 className="font-display text-lg sm:text-xl font-black text-[#f8f5ee]">{t(lang, 'settings')}</h2>
           <button
             type="button"
             aria-label={lang === 'id' ? 'Tutup Pengaturan' : 'Close Settings'}
@@ -201,7 +201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Clean 3-Tab Segmented Switcher */}
-        <div className="px-5 sm:px-6 pt-3.5 shrink-0">
+        <div className="px-3.5 sm:px-6 pt-3 shrink-0">
           <div className="grid grid-cols-3 gap-1.5 zenn-segmented-track">
             {[
               { id: 'audio' as const, label: t(lang, 'settingsTabAudio'), icon: Music },
@@ -219,7 +219,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     audioEngine.playClick();
                     setActiveTab(id);
                   }}
-                  className="zenn-option-pill py-2 px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="zenn-option-pill py-2 px-1.5 sm:px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <TabIcon className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{label}</span>
@@ -230,7 +230,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Scrollable Inner Body */}
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-3.5">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-3.5">
           {activeTab === 'audio' && (
             <>
               {/* Language & Graphics Quality */}
@@ -362,9 +362,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 return (
                   <div
                     key={key}
-                    className="flex items-center justify-between gap-3 p-3.5 rounded-2xl neu-inset"
+                    className="flex flex-wrap min-[360px]:flex-nowrap items-center justify-between gap-2.5 sm:gap-3 p-3.5 rounded-2xl neu-inset"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
                       <div className="p-2 rounded-xl bg-white/[0.04] border border-white/10 text-amber-400 shrink-0">
                         <Icon className="w-4 h-4" />
                       </div>
@@ -373,7 +373,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <div className="text-[11px] text-zinc-400 truncate">{hint}</div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0 ml-auto">
                       {key === 'sfxEnabled' && (
                         <button
                           type="button"
@@ -485,9 +485,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     return (
                       <div
                         key={action}
-                        className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/30 border border-white/10"
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-black/30 border border-white/10"
                       >
-                        <span className="text-xs font-semibold text-zinc-200">{t(lang, i18nKey)}</span>
+                        <span className="text-xs font-semibold text-zinc-200 min-w-0 truncate">{t(lang, i18nKey)}</span>
                         <button
                           type="button"
                           data-testid={`rebind-${action}`}
@@ -593,7 +593,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Sticky Docked Footer */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-white/10 bg-black/35 shrink-0 space-y-2">
+        <div className="px-3.5 sm:px-6 py-3 sm:py-3.5 border-t border-white/10 bg-black/35 shrink-0 space-y-2">
           <button
             type="button"
             onClick={() => {

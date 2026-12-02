@@ -126,13 +126,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           initial={{ opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, ease: 'easeOut' }}
-          className="relative z-10 w-full px-3 sm:px-6 pt-3 sm:pt-4"
+          className="relative z-10 w-full px-2.5 sm:px-6 pt-2.5 sm:pt-4"
         >
           <div className="flex flex-wrap md:grid md:grid-cols-[1fr_auto_1fr] items-center justify-between gap-2 sm:gap-3">
             {/* Top-Left: Luxury Horizontal Profile Banner (Avatar left, stretched Background, Likes/ID/Guild center, RankShieldIcon ONLY right) */}
             <div
               data-testid="profile-card"
-              className="relative overflow-hidden order-1 w-full md:w-auto md:min-w-[310px] md:max-w-[395px] md:justify-self-start ios-glass-dock border-amber-400/35 rounded-2xl px-2.5 sm:px-3 py-2 flex items-center justify-between gap-2.5 min-w-0 max-w-full"
+              className="relative overflow-hidden order-1 w-full md:w-auto md:min-w-[310px] md:max-w-[395px] md:justify-self-start ios-glass-dock border-amber-400/35 rounded-2xl px-2.5 sm:px-3 py-2 flex items-center justify-between gap-2 sm:gap-2.5 min-w-0 max-w-full"
             >
               <ProfileBackgroundLayer
                 backgroundId={profile.equippedBackground}
@@ -146,7 +146,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 className="pointer-events-none absolute inset-y-0 left-0 w-16 bg-gradient-to-r from-amber-400/18 via-amber-300/6 to-transparent"
               />
 
-              <div className="relative z-10 flex items-center gap-2.5 min-w-0 flex-1 overflow-hidden">
+              <div className="relative z-10 flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 overflow-hidden">
                 <button
                   type="button"
                   onClick={() => {
@@ -176,11 +176,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     }}
                     className="flex items-center gap-1.5 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer max-w-full"
                   >
-                    <span className="font-display font-black text-xs sm:text-sm text-[#f8f5ee] truncate max-w-[140px] sm:max-w-[168px] drop-shadow-sm">
+                    <span className="font-display font-black text-xs sm:text-sm text-[#f8f5ee] truncate max-w-full sm:max-w-[168px] drop-shadow-sm">
                       {profile.username}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded-md bg-black/55 border border-amber-300/45 text-[9px] font-mono-tabular font-black text-amber-300 shrink-0">
-                      LV.{profile.level}
+                    <span className="px-1.5 py-0.5 rounded-md bg-black/55 border border-amber-300/45 text-[9px] font-mono-tabular font-black text-amber-300 shrink-0 whitespace-nowrap">
+                      LV.{Math.min(100, profile.level)}
+                      {profile.level >= 100 ? ' MAX' : ''}
                     </span>
                   </button>
 
@@ -194,7 +195,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 min-w-0 text-[10px] font-mono-tabular">
+                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 text-[10px] font-mono-tabular">
                     <span
                       className="inline-flex items-center gap-1 font-bold text-sky-200 shrink-0"
                       title={t(lang, 'likesLabel')}
@@ -202,7 +203,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       <ThumbsUp className="w-2.5 h-2.5 text-sky-300" />
                       <span data-testid="menu-profile-likes">{(profile.likesCount ?? 0).toLocaleString()}</span>
                     </span>
-                    <span className="text-white/25">·</span>
+                    <span className="text-white/25 shrink-0">·</span>
                     <span
                       data-testid="profile-player-id"
                       className="font-semibold text-[#e2d6be] tracking-tight whitespace-nowrap truncate drop-shadow-sm"
@@ -215,7 +216,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                       data-testid="copy-player-id-btn"
                       aria-label={t(lang, 'copyId')}
                       title={t(lang, 'copyId')}
-                      className="p-1 rounded-md bg-black/45 hover:bg-black/70 border border-white/15 text-[#e2d6be] hover:text-amber-300 shrink-0 transition-colors cursor-pointer"
+                      className="w-7 h-7 rounded-md bg-black/45 hover:bg-black/70 border border-white/15 text-[#e2d6be] hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                     >
                       {copiedId ? <Check className="w-3 h-3 text-amber-400" /> : <Copy className="w-3 h-3" />}
                     </button>
@@ -261,10 +262,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </div>
 
             {/* Top-Right (Row 2 on mobile alongside compact crest): Daily Check-In + Coins Balance + Fullscreen Toggle */}
-            <div className="order-3 w-full md:w-auto md:justify-self-end flex items-center justify-between md:justify-end gap-1.5 sm:gap-2 shrink-0">
+            <div className="order-3 w-full md:w-auto md:justify-self-end flex flex-wrap items-center justify-between md:justify-end gap-1.5 sm:gap-2 shrink-0">
               <div className="inline-flex md:hidden items-center gap-1.5 px-2.5 py-1.5 rounded-xl ios-glass-dock shrink-0">
-                <ZennCrestLogo className="w-5 h-5" />
-                <span className="font-display text-xs font-black tracking-wide text-[#f8f5ee] whitespace-nowrap">
+                <ZennCrestLogo className="w-4 h-4 min-[360px]:w-5 min-[360px]:h-5" />
+                <span className="font-display text-[11px] min-[360px]:text-xs font-black tracking-wide text-[#f8f5ee] whitespace-nowrap">
                   ZENN <span className="text-amber-400">BILLIARD</span>
                 </span>
               </div>
@@ -393,8 +394,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         )}
 
         {/* Center Lounge Deck: 6 Translucent iOS Frosted Glass Cards */}
-        <main className="relative z-10 flex-1 max-w-[1380px] w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-5 flex flex-col justify-center">
-          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-5">
+        <main className="relative z-10 flex-1 max-w-[1380px] w-full mx-auto px-2.5 sm:px-6 lg:px-8 py-2.5 sm:py-5 flex flex-col justify-center">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4 lg:gap-5">
             {/* Card 1: Practice with Computer */}
             <motion.button
               type="button"
@@ -507,7 +508,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </div>
 
               <div className="pt-2.5 mt-2 border-t border-white/15 flex items-center justify-between gap-1 text-[10px] sm:text-xs font-extrabold text-[#e8dcc4]">
-                <span className="font-mono-tabular text-amber-300 whitespace-nowrap">
+                <span className="font-mono-tabular text-amber-300 truncate min-w-0">
                   <span className="hidden sm:inline">{currentRank.label} · </span>
                   {currentRank.points} RP
                 </span>
@@ -664,13 +665,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, delay: 0.12 }}
-          className="relative z-10 w-full px-3 sm:px-6 pb-2.5 sm:pb-3 space-y-2"
+          className="relative z-10 w-full px-2.5 sm:px-6 pb-2.5 sm:pb-3 space-y-2"
         >
           <div
             data-testid="bottom-nav-dock"
             className="w-full ios-glass-dock rounded-2xl p-1.5 sm:p-2.5"
           >
-            <div className="grid grid-cols-6 gap-1 sm:gap-2">
+            <div className="grid grid-cols-3 min-[480px]:grid-cols-6 gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -679,7 +680,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-settings-btn"
                 aria-label={t(lang, 'settings')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="w-full min-h-[44px] h-11 sm:h-12 px-1.5 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Settings className="w-4 h-4 shrink-0 text-[#e2d6be]" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'settings')}</span>
@@ -694,7 +695,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   }}
                   data-testid="nav-rank-btn"
                   aria-label={t(lang, 'rankMenuLabel')}
-                  className="relative w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                  className="relative w-full min-h-[44px] h-11 sm:h-12 px-1.5 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
                 >
                   <Award className="w-4 h-4 shrink-0 text-amber-300" />
                   <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'rankMenuLabel')}</span>
@@ -702,7 +703,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     <span
                       data-testid="rank-reward-badge"
                       title={t(lang, 'tierRewardAvailable')}
-                      className="absolute top-1 right-1 sm:static min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#090a0d] text-[9px] font-black flex items-center justify-center shadow"
+                      className="min-w-[16px] h-4 px-1 rounded-full bg-amber-400 text-[#090a0d] text-[9px] font-black flex items-center justify-center shadow shrink-0"
                     >
                       {claimableTierCount}
                     </span>
@@ -718,14 +719,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-guild-btn"
                 aria-label={t(lang, 'guildMenuLabel')}
-                className="relative w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="relative w-full min-h-[44px] h-11 sm:h-12 px-1.5 sm:px-2 rounded-xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-300/30 text-amber-100 flex flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Shield className="w-4 h-4 shrink-0 text-amber-300" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'guildMenuLabel')}</span>
                 {pendingGuildBadgeCount > 0 && (
                   <span
                     data-testid="guild-dock-badge"
-                    className="absolute top-1 right-1 sm:static min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center shadow"
+                    className="min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center shadow shrink-0"
                   >
                     {pendingGuildBadgeCount}
                   </span>
@@ -740,7 +741,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-friends-btn"
                 aria-label={t(lang, 'friends')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="w-full min-h-[44px] h-11 sm:h-12 px-1.5 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-[#f8f5ee] flex flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Users className="w-4 h-4 shrink-0 text-[#e2d6be]" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'friends')}</span>
@@ -754,10 +755,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-leaderboard-btn"
                 aria-label={t(lang, 'leaderboard')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-red-400/25 text-[#f8f5ee] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
+                className="w-full min-h-[44px] h-11 sm:h-12 px-1.5 sm:px-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-red-400/25 text-[#f8f5ee] flex flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-bold leading-normal transition-colors cursor-pointer"
               >
                 <Trophy className="w-4 h-4 shrink-0 text-amber-400" />
-                <span className="sm:hidden truncate max-w-full whitespace-nowrap">
+                <span className="min-[480px]:hidden truncate max-w-full whitespace-nowrap">
+                  {t(lang, 'leaderboard')}
+                </span>
+                <span className="hidden min-[480px]:inline sm:hidden truncate max-w-full whitespace-nowrap">
                   {lang === 'id' ? 'Skor' : 'Top'}
                 </span>
                 <span className="hidden sm:inline truncate max-w-full whitespace-nowrap">
@@ -773,7 +777,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 }}
                 data-testid="nav-shop-btn"
                 aria-label={t(lang, 'shop')}
-                className="w-full h-11 sm:h-12 px-1 sm:px-2 rounded-xl neu-btn-gold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-2 text-[9.5px] sm:text-sm font-black leading-normal cursor-pointer"
+                className="w-full min-h-[44px] h-11 sm:h-12 px-1.5 sm:px-2 rounded-xl neu-btn-gold flex flex-row items-center justify-center gap-1.5 sm:gap-2 text-[11px] sm:text-sm font-black leading-normal cursor-pointer"
               >
                 <ShoppingBag className="w-4 h-4 shrink-0 text-zinc-950" />
                 <span className="truncate max-w-full whitespace-nowrap">{t(lang, 'shop')}</span>

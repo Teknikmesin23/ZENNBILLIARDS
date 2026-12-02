@@ -177,7 +177,11 @@ export type ProfileBackgroundId =
   | 'bg_platinum'
   | 'bg_diamond'
   | 'bg_master'
-  | 'bg_grandmaster';
+  | 'bg_grandmaster'
+  | 'bg_level_25'
+  | 'bg_level_50'
+  | 'bg_level_75'
+  | 'bg_level_100';
 
 export interface PlayerLocation {
   lat?: number;
@@ -315,6 +319,8 @@ export interface UserProfile {
   ownedItems: string[];
   level: number;
   xp: number;
+  lifetimeXp?: number;
+  claimedLevelMilestones?: number[];
   coins: number;
   rating: number;
   rankPoints: number;

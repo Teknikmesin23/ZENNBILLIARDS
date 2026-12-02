@@ -242,7 +242,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
   const friendUids = new Set(friends.map((f) => f.player.uid));
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -250,9 +250,9 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         className="w-full max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
           <div className="min-w-0">
-            <h2 className="font-display text-xl font-black text-zinc-50 truncate">
+            <h2 className="font-display text-lg sm:text-xl font-black text-zinc-50 truncate">
               {isId ? 'Teman & Pemain Terdekat' : 'Friends & Nearby Players'}
             </h2>
             <p className="text-[11px] text-[#a69a87] mt-0.5 flex items-center gap-1">
@@ -271,10 +271,10 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         </div>
 
         {/* Sticky Search & Own ID Controls */}
-        <div className="px-5 sm:px-6 pt-4 pb-2 space-y-3 shrink-0">
+        <div className="px-3.5 sm:px-6 pt-3.5 pb-2 space-y-3 shrink-0">
           {currentPlayerId && (
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-2xl neu-inset">
-              <div className="text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 sm:px-3.5 py-2.5 rounded-2xl neu-inset">
+              <div className="text-xs whitespace-nowrap">
                 <span className="text-zinc-400 font-semibold">{t(language, 'playerIdLabel')}: </span>
                 <span className="font-mono-tabular font-bold text-amber-300">
                   {formatPlayerId(currentPlayerId)}
@@ -283,7 +283,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyOwnId()}
-                className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-zinc-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/12 text-zinc-200 text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
               >
                 {copiedOwnId ? <Check className="w-3.5 h-3.5 text-amber-300" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedOwnId ? t(language, 'copied') : t(language, 'copyId')}</span>
@@ -328,7 +328,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="zenn-modal-body px-5 sm:px-6 py-3 space-y-5">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3 space-y-5">
           {/* Friend List & Requests */}
           <div className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
@@ -347,9 +347,9 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                 {friends.map((entry) => (
                   <div
                     key={entry.friendshipId}
-                    className="zenn-option-card flex items-center justify-between p-3"
+                    className="zenn-option-card flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-3"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-[180px] flex-1">
                       <PlayerAvatar
                         avatarId={entry.player.avatar}
                         customAvatarUrl={entry.player.customAvatarUrl}
@@ -386,7 +386,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center justify-end gap-1.5 shrink-0 w-full sm:w-auto">
                       {entry.status === 'pending' && entry.direction === 'incoming' && (
                         <>
                           <button
@@ -495,9 +495,9 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                     <div
                       key={player.uid}
                       data-testid={`recommended-player-${player.uid}`}
-                      className="zenn-option-card flex items-center justify-between gap-2 p-3"
+                      className="zenn-option-card flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-3"
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-3 min-w-[180px] flex-1">
                         <PlayerAvatar
                           avatarId={player.avatar}
                           customAvatarUrl={player.customAvatarUrl}
@@ -542,7 +542,7 @@ export const FriendsModal: React.FC<FriendsModalProps> = ({
                         disabled={friendUids.has(player.uid)}
                         onClick={() => void handleAddFriend(player.uid)}
                         data-testid={`add-friend-${player.uid}`}
-                        className="px-3 py-1.5 rounded-xl neu-btn-blue disabled:opacity-45 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
+                        className="ml-auto px-3 py-1.5 min-h-[36px] rounded-xl neu-btn-blue disabled:opacity-45 text-xs font-bold flex items-center gap-1 shrink-0 cursor-pointer"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>

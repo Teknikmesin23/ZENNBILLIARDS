@@ -639,7 +639,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
   const pendingReqCount = myGuild?.pendingRequests.length ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -647,7 +647,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
         className="w-full max-w-5xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Top Header */}
-        <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+        <div className="px-3.5 sm:px-6 pt-4 pb-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-amber-400/15 border border-amber-300/35 flex items-center justify-center text-amber-300 shrink-0">
               <Shield className="w-5 h-5" />
@@ -678,7 +678,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
         </div>
 
         {/* Navigation Strip */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-black/25">
+        <div className="px-3.5 sm:px-6 py-2.5 border-b border-white/10 flex flex-wrap items-center justify-between gap-2 shrink-0 bg-black/25">
           <div className="flex flex-wrap items-center gap-1.5">
             {myGuild && (
               <button
@@ -771,7 +771,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
         </div>
 
         {/* Scrollable Content */}
-        <div className="zenn-modal-body px-4 sm:px-6 py-4 space-y-4">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4">
           {!isSupabaseAccount && (
             <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-xs text-amber-100 flex items-start gap-2.5">
               <Info className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
@@ -869,7 +869,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
 
                   {/* Search & Filter Controls */}
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative flex-1 min-w-[200px]">
+                    <div className="relative flex-1 min-w-[140px]">
                       <Search className="w-4 h-4 text-[#a69a87] absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
@@ -990,7 +990,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                                 audioEngine.playClick();
                                 setSelectedGuildSummary(g);
                               }}
-                              className={`w-full text-left p-2.5 sm:p-3 rounded-2xl border transition-all flex items-center justify-between gap-2.5 cursor-pointer ${
+                              className={`w-full text-left p-2.5 sm:p-3 rounded-2xl border transition-all flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 cursor-pointer ${
                                 selected
                                   ? 'bg-amber-400/12 border-amber-400/70 shadow-[0_0_18px_rgba(245,158,11,0.16)]'
                                   : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10'
@@ -1402,7 +1402,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                         type="submit"
                         data-testid="submit-create-guild-btn"
                         disabled={busy || !isSupabaseAccount}
-                        className="px-5 py-2.5 rounded-xl neu-btn-gold text-xs font-black flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                        className="w-full sm:w-auto min-h-[42px] px-5 py-2.5 rounded-xl neu-btn-gold text-xs font-black flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                       >
                         {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                         <span>
@@ -1488,10 +1488,10 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                         audioEngine.playClick();
                         setHubTab('overview');
                       }}
-                      className="zenn-option-pill py-2 px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="zenn-option-pill py-2 px-1.5 sm:px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Award className="w-3.5 h-3.5" />
-                      <span>{t(language, 'guildOverviewTab')}</span>
+                      <Award className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{t(language, 'guildOverviewTab')}</span>
                     </button>
                     <button
                       type="button"
@@ -1500,10 +1500,10 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                         audioEngine.playClick();
                         setHubTab('members');
                       }}
-                      className="zenn-option-pill py-2 px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="zenn-option-pill py-2 px-1.5 sm:px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Users className="w-3.5 h-3.5" />
-                      <span>{t(language, 'guildMembersTab')} ({myGuild.memberCount})</span>
+                      <Users className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{t(language, 'guildMembersTab')} ({myGuild.memberCount})</span>
                     </button>
                     <button
                       type="button"
@@ -1512,10 +1512,10 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                         audioEngine.playClick();
                         setHubTab('activity');
                       }}
-                      className="zenn-option-pill py-2 px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="zenn-option-pill py-2 px-1.5 sm:px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <Activity className="w-3.5 h-3.5" />
-                      <span>{t(language, 'guildActivityTab')}</span>
+                      <Activity className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{t(language, 'guildActivityTab')}</span>
                     </button>
                     <button
                       type="button"
@@ -1524,10 +1524,10 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                         audioEngine.playClick();
                         setHubTab('approvals');
                       }}
-                      className="zenn-option-pill py-2 px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="zenn-option-pill py-2 px-1.5 sm:px-2 text-[11px] sm:text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>
+                      <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">
                         {t(language, 'guildApprovalsTab')}
                         {pendingReqCount > 0 ? ` (${pendingReqCount})` : ''}
                       </span>
@@ -1629,7 +1629,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                             value={invitePlayerIdInput}
                             onChange={(e) => setInvitePlayerIdInput(e.target.value)}
                             placeholder={t(language, 'guildInvitePlaceholder')}
-                            className="flex-1 min-w-[180px] px-3 py-2 rounded-xl bg-black/45 border border-white/12 text-xs font-mono-tabular text-[#f4f1ea] placeholder:text-[#7c7264] focus:outline-none focus:border-amber-400"
+                            className="min-w-0 w-full sm:w-auto sm:flex-1 px-3 py-2 rounded-xl bg-black/45 border border-white/12 text-xs font-mono-tabular text-[#f4f1ea] placeholder:text-[#7c7264] focus:outline-none focus:border-amber-400"
                           />
                           <button
                             type="submit"
@@ -1833,7 +1833,7 @@ export const GuildModal: React.FC<GuildModalProps> = ({
                       return (
                         <div
                           key={g.id}
-                          className="p-3 rounded-2xl neu-inset flex items-center justify-between gap-3"
+                          className="p-3 rounded-2xl neu-inset flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <div

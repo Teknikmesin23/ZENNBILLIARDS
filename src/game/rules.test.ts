@@ -123,7 +123,8 @@ test('Elo and XP progression compute valid deltas and level ups', () => {
 
   const prog = applyXpProgress(1, 50, 120);
   assert.equal(prog.level, 2);
-  assert.equal(prog.xp, 70);
+  assert.equal(prog.xp, 170);
+  assert.equal(prog.lifetimeXp, 170);
 });
 
 test('9-ball rack has 10 balls with 1 at apex and 9 in center', () => {

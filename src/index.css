@@ -178,9 +178,16 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  max-height: 90dvh;
+  max-height: min(92dvh, calc(100dvh - 1rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
   width: 100%;
-  border-radius: 1.5rem;
+  border-radius: 1rem;
+}
+
+@media (min-width: 640px) {
+  .zenn-modal-shell {
+    max-height: 90dvh;
+    border-radius: 1.5rem;
+  }
 }
 
 .zenn-modal-body {
@@ -189,6 +196,7 @@
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
+  -webkit-overflow-scrolling: touch;
 }
 
 .zenn-segmented-track {
@@ -1077,8 +1085,149 @@
   will-change: transform, opacity;
 }
 
+.zenn-bg-level-25 {
+  background:
+    radial-gradient(115% 85% at 18% 12%, rgba(16, 185, 129, 0.44) 0%, transparent 56%),
+    radial-gradient(88% 80% at 86% 84%, rgba(5, 150, 105, 0.3) 0%, transparent 58%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(110, 231, 183, 0.06) 0px,
+      rgba(110, 231, 183, 0.06) 1px,
+      transparent 1px,
+      transparent 12px
+    ),
+    linear-gradient(148deg, #0b2e24 0%, #071915 56%, #040b0a 100%);
+}
+
+.zenn-bg-level-25::after {
+  content: "";
+  position: absolute;
+  inset: -15% auto -15% 0;
+  width: 46%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(110, 231, 183, 0.28) 50%, transparent 100%);
+  animation: zenn-sheen-sweep 5.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.zenn-bg-level-50 {
+  background:
+    radial-gradient(115% 88% at 18% 12%, rgba(245, 158, 11, 0.48) 0%, transparent 55%),
+    radial-gradient(90% 82% at 86% 84%, rgba(185, 28, 28, 0.38) 0%, transparent 58%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(253, 224, 71, 0.07) 0px,
+      rgba(253, 224, 71, 0.07) 1px,
+      transparent 1px,
+      transparent 12px
+    ),
+    linear-gradient(146deg, #3c220a 0%, #240c10 55%, #0e0507 100%);
+}
+
+.zenn-bg-level-50::after {
+  content: "";
+  position: absolute;
+  inset: -25%;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(circle at 28% 30%, rgba(251, 191, 36, 0.34) 0%, transparent 50%);
+  animation: zenn-ambient-breathe 4.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.zenn-bg-level-75 {
+  background:
+    radial-gradient(112% 86% at 20% 14%, rgba(56, 189, 248, 0.48) 0%, transparent 54%),
+    radial-gradient(88% 82% at 84% 84%, rgba(99, 102, 241, 0.38) 0%, transparent 56%),
+    repeating-linear-gradient(
+      60deg,
+      rgba(186, 230, 253, 0.08) 0px,
+      rgba(186, 230, 253, 0.08) 1px,
+      transparent 1px,
+      transparent 16px
+    ),
+    linear-gradient(148deg, #102554 0%, #0b1638 56%, #050a1c 100%);
+}
+
+.zenn-bg-level-75::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2.5px 2.5px at 20% 24%, rgba(255, 255, 255, 0.92) 50%, transparent 100%),
+    radial-gradient(3px 3px at 78% 26%, rgba(125, 211, 252, 0.92) 50%, transparent 100%),
+    radial-gradient(2.5px 2.5px at 66% 74%, rgba(224, 242, 254, 0.9) 50%, transparent 100%),
+    radial-gradient(2.5px 2.5px at 30% 76%, rgba(165, 180, 252, 0.9) 50%, transparent 100%);
+  animation: zenn-crystal-twinkle 3.3s ease-in-out infinite;
+  will-change: opacity;
+}
+
+.zenn-bg-level-100 {
+  background:
+    radial-gradient(115% 90% at 18% 12%, rgba(253, 224, 71, 0.52) 0%, transparent 52%),
+    radial-gradient(90% 85% at 86% 86%, rgba(16, 185, 129, 0.38) 0%, transparent 58%),
+    repeating-linear-gradient(
+      135deg,
+      rgba(253, 224, 71, 0.09) 0px,
+      rgba(253, 224, 71, 0.09) 1px,
+      transparent 1px,
+      transparent 13px
+    ),
+    linear-gradient(146deg, #3c2f09 0%, #11241c 52%, #070a0d 100%);
+}
+
+.zenn-bg-level-100::before {
+  content: "";
+  position: absolute;
+  inset: -38%;
+  z-index: 1;
+  pointer-events: none;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    transparent 0deg,
+    rgba(253, 224, 71, 0.3) 55deg,
+    transparent 125deg,
+    rgba(52, 211, 153, 0.24) 210deg,
+    rgba(251, 191, 36, 0.34) 280deg,
+    transparent 360deg
+  );
+  animation: zenn-imperial-orbit 12s linear infinite;
+  will-change: transform, opacity;
+}
+
+.zenn-bg-level-100::after {
+  content: "";
+  position: absolute;
+  inset: -20% auto -20% 0;
+  width: 48%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(254, 240, 138, 0.36) 50%, transparent 100%);
+  animation: zenn-sheen-sweep 4.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (max-width: 767px) {
+  .glass-panel,
+  .auth-glass-panel,
+  .ios-glass-card,
+  .ios-glass-dock,
+  .arena-card-blue,
+  .arena-card-sky,
+  .arena-card-red,
+  .arena-card-gold,
+  .arena-card-white {
+    backdrop-filter: blur(10px) saturate(140%);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-subtle-float,
+  .animate-cell-ripple,
   .ball-return-rolling,
   .animate-tier-glow-diamond,
   .animate-tier-glow-master,
@@ -1093,7 +1242,14 @@
   .zenn-bg-master::after,
   .zenn-bg-grandmaster::before,
   .zenn-bg-grandmaster::after,
+  .zenn-bg-level-25::after,
+  .zenn-bg-level-50::after,
+  .zenn-bg-level-75::after,
+  .zenn-bg-level-100::before,
+  .zenn-bg-level-100::after,
   .liquid-metal-border::before,
+  .zenn-option-card,
+  .zenn-option-pill,
   .glass-card,
   .arena-card-blue,
   .arena-card-sky,

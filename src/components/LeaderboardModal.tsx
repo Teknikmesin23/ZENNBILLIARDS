@@ -87,18 +87,18 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t(language, 'leaderboard')}
         className="w-full max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2.5">
               <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
-              <h2 className="font-display text-xl font-black text-[#f8f5ee] truncate">{t(language, 'leaderboard')}</h2>
+              <h2 className="font-display text-lg sm:text-xl font-black text-[#f8f5ee] truncate">{t(language, 'leaderboard')}</h2>
             </div>
             <p className="text-[11px] text-[#a69a87] mt-0.5 truncate">{t(language, 'realPlayersOnlyNote')}</p>
           </div>
@@ -112,8 +112,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </button>
         </div>
 
-        <div className="px-5 sm:px-6 pt-3.5 shrink-0">
-          <div className="grid grid-cols-4 gap-1.5 zenn-segmented-track">
+        <div className="px-3.5 sm:px-6 pt-3 shrink-0">
+          <div className="grid grid-cols-2 min-[380px]:grid-cols-4 gap-1.5 zenn-segmented-track">
             {scopes.map((s) => (
               <button
                 key={s.id}
@@ -131,7 +131,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </div>
         </div>
 
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-2.5">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-2.5">
           {loading ? (
             <div className="text-xs text-[#a69a87] py-8 text-center">
               {isId ? 'Memuat peringkat...' : 'Loading rankings...'}

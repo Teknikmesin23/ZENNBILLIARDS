@@ -110,9 +110,9 @@ export const MemberBannerCard: React.FC<MemberBannerCardProps> = ({
         className="absolute inset-0 rounded-2xl"
       />
 
-      <div className="relative z-10 px-3 sm:px-4 py-2.5 sm:py-3 flex items-center justify-between gap-2.5 sm:gap-4">
+      <div className="relative z-10 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 sm:gap-4">
         {/* Left: Avatar + Nickname + Metadata */}
-        <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div className="flex items-center gap-3 min-w-[180px] flex-1">
           <PlayerAvatar
             avatarId={member.avatar}
             customAvatarUrl={member.customAvatarUrl}
@@ -167,7 +167,7 @@ export const MemberBannerCard: React.FC<MemberBannerCardProps> = ({
         </div>
 
         {/* Right: Rank Icon ONLY (NO tier text) + Like Button + Manager Menu */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 shrink-0 ml-auto">
           {!isSelf && onLike && (
             <button
               type="button"

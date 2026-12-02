@@ -532,7 +532,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
   const isHost = room?.hostId === currentProfile.uid;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -540,7 +540,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
         className="max-w-lg zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-zinc-100"
       >
         {/* Sticky Clean Header */}
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
           <h2 className="font-display text-lg sm:text-xl font-black text-zinc-50 truncate">
             {room
               ? isId
@@ -561,7 +561,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
         </div>
 
         {/* Scrollable Luxury Body */}
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4">
           {error && (
             <div
               role="alert"
@@ -724,7 +724,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
                           }
                         }}
                         placeholder={`${t(language, 'customStake')} (0 to ${maxAllowed.toLocaleString()})`}
-                        className="flex-1 px-3 py-2.5 rounded-xl neu-inset text-xs font-mono-tabular text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
+                        className="min-w-0 flex-1 px-3 py-2.5 rounded-xl neu-inset text-xs font-mono-tabular text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
                       />
                       <button
                         type="button"
@@ -886,7 +886,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
 
               {/* 1v1 or 2v2 Human Seats (NO AI Auto Fill in Play with Friends) */}
               {room.matchFormat === '2v2' ? (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
                   {[
                     {
                       teamLabel: t(language, 'teamAlpha'),
@@ -933,7 +933,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
                   ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
                   <div className="neu-inset rounded-2xl p-3.5 flex flex-col items-center text-center gap-2">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300">Host</span>
                     {room.host && (
@@ -1034,7 +1034,7 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
 
         {/* Sticky Docked Footer CTA */}
         {!room && tab === 'create' && (
-          <div className="px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <LiquidMetalButton
               fullWidth
               height={46}
@@ -1062,11 +1062,11 @@ export const PrivateRoomModal: React.FC<PrivateRoomModalProps> = ({
         )}
 
         {room && (
-          <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <button
               type="button"
               onClick={() => void handleLeaveRoom()}
-              className="px-5 py-3 rounded-2xl neu-surface text-zinc-200 font-bold text-sm cursor-pointer"
+              className="px-3.5 sm:px-5 py-3 rounded-2xl neu-surface text-zinc-200 font-bold text-xs sm:text-sm whitespace-nowrap cursor-pointer"
             >
               {t(language, 'leaveRoom')}
             </button>

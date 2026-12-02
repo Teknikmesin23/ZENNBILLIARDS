@@ -349,5 +349,89 @@ test('authoritative walletCoins ignores stale coinDelta and settlement/daily par
   assert.equal(resetDaily.streakReset, true);
 });
 
+test('Level 100 cap, Lifetime XP, legacy milestone catchup (no equip overwrite), and settlement milestone payload parse cleanly', () => {
+  const legacyCapped = mapProfileRowToUserProfile({
+    user_id: '66666666-6666-6666-6666-666666666666',
+    display_name: 'ZenithLegend',
+    level: 108,
+    xp: 650000,
+    lifetime_xp: 650000,
+    equipped_avatar: 'avatar_royale',
+    active_background: 'bg_gold',
+    owned_backgrounds: ['bg_starter', 'bg_gold'],
+  });
+
+  assert.equal(legacyCapped.level, 100);
+  assert.equal(legacyCapped.lifetimeXp, 650000);
+  // Existing equipped cosmetics must NEVER be overwritten on catch-up!
+  assert.equal(legacyCapped.avatar, 'avatar_royale');
+  assert.equal(legacyCapped.equippedBackground, 'bg_gold');
+  // All 4 milestone packs granted
+  assert.deepEqual(legacyCapped.claimedLevelMilestones, [25, 50, 75, 100]);
+  assert.ok(legacyCapped.ownedItems.includes('avatar_level_25'));
+  assert.ok(legacyCapped.ownedItems.includes('avatar_level_100'));
+  assert.ok(legacyCapped.ownedBackgrounds?.includes('bg_level_25'));
+  assert.ok(legacyCapped.ownedBackgrounds?.includes('bg_level_100'));
+
+  const settledWithMilestone = parseOnlineMatchSettlementPayload({
+    ok: true,
+    server_verified: true,
+    rank_points: 2000,
+    rank_points_delta: 30,
+    coins: 19500,
+    coins_delta: 2500,
+    base_coins_delta: 2500,
+    bet_pot_won: 0,
+    xp_earned: 240,
+    lifetime_xp: 31300,
+    previous_level: 24,
+    level: 25,
+    newly_unlocked_milestones: [25],
+    claimed_level_milestones: [25],
+    owned_items: ['cue_basic', 'avatar_level_25'],
+    owned_backgrounds: ['bg_starter', 'bg_level_25'],
+  });
+
+  assert.equal(settledWithMilestone.xpEarned, 240);
+  assert.equal(settledWithMilestone.lifetimeXp, 31300);
+  assert.equal(settledWithMilestone.previousLevel, 24);
+  assert.equal(settledWithMilestone.level, 25);
+  assert.deepEqual(settledWithMilestone.newlyUnlockedMilestones, [25]);
+  assert.deepEqual(settledWithMilestone.claimedLevelMilestones, [25]);
+  assert.ok(settledWithMilestone.ownedItems?.includes('avatar_level_25'));
+  assert.ok(settledWithMilestone.ownedBackgrounds?.includes('bg_level_25'));
+});
+
+test('already_settled replay returns recorded won, rpBefore, RP delta, XP, and coins without mutating breakdown', () => {
+  const replay = parseOnlineMatchSettlementPayload({
+    ok: true,
+    already_settled: true,
+    won: false,
+    server_verified: true,
+    rp_before: 1120,
+    rank_points: 1104,
+    rank_points_delta: -16,
+    coins: 21000,
+    coins_delta: 0,
+    base_coins_delta: 0,
+    bet_pot_won: 0,
+    xp_earned: 45,
+    lifetime_xp: 2245,
+    level: 5,
+  });
+
+  assert.equal(replay.ok, true);
+  assert.equal(replay.alreadySettled, true);
+  assert.equal(replay.won, false);
+  assert.equal(replay.rpBefore, 1120);
+  assert.equal(replay.rankPoints, 1104);
+  assert.equal(replay.rankPointsDelta, -16);
+  assert.equal(replay.coins, 21000);
+  assert.equal(replay.coinsDelta, 0);
+  assert.equal(replay.xpEarned, 45);
+  assert.equal(replay.level, 5);
+});
+
+
 
 

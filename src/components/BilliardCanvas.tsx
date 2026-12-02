@@ -124,6 +124,13 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
   const feltPatternTableIdRef = useRef<string>('');
   const tableCacheCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const tableCacheKeyRef = useRef<string>('');
+  const ctxRef = useRef<{
+    canvas: HTMLCanvasElement | null;
+    hdr: boolean;
+    ctx: CanvasRenderingContext2D | null;
+  }>({ canvas: null, hdr: false, ctx: null });
+  const ballShadeSpriteRef = useRef<HTMLCanvasElement | null>(null);
+  const prefersReducedMotionRef = useRef<boolean>(false);
   const lastRenderSigRef = useRef<string>('');
   const kickRenderRef = useRef<() => void>(() => {});
   const prevPocketedRef = useRef<number[]>([]);
@@ -465,10 +472,14 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
       });
       const drawW = fit.drawWidth;
       const drawH = fit.drawHeight;
-      const dpr = Math.min(
-        window.devicePixelRatio || 1,
-        propsRef.current.settings.graphicsQuality === 'low' ? 1 : 2,
-      );
+      const isCompactViewport = propsRef.current.layoutMode !== 'desktop';
+      const maxDpr =
+        propsRef.current.settings.graphicsQuality === 'low'
+          ? 1
+          : isCompactViewport
+            ? 1.5
+            : 2;
+      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       const nextW = Math.max(1, Math.floor(drawW * dpr));
       const nextH = Math.max(1, Math.floor(drawH * dpr));
       const nextStyleW = `${drawW}px`;
@@ -518,12 +529,25 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     };
   }, [layoutMode]);
 
+  // Track prefers-reduced-motion cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    prefersReducedMotionRef.current = mq.matches;
+    const onChange = (ev: MediaQueryListEvent) => {
+      prefersReducedMotionRef.current = ev.matches;
+    };
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
+
   // Main 60fps Canvas Render Loop
   useEffect(() => {
     let rafId = 0;
     let lastTime = performance.now();
 
     const spawnBurst = (x: number, y: number, count: number, color: string, speedScale = 1) => {
+      if (prefersReducedMotionRef.current) return;
       const pool = particlesRef.current;
       for (let i = 0; i < count; i++) {
         const pt = pool[particleCursorRef.current];
@@ -574,17 +598,25 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
       const canvas = canvasRef.current;
       if (!canvas) return;
       const wantHdr = propsRef.current.settings.graphicsQuality === 'high';
-      let ctx: CanvasRenderingContext2D | null = null;
-      if (wantHdr) {
-        try {
-          ctx = canvas.getContext('2d', { colorSpace: 'display-p3' } as CanvasRenderingContext2DSettings);
-        } catch {
-          ctx = null;
+      if (
+        ctxRef.current.canvas !== canvas ||
+        ctxRef.current.hdr !== wantHdr ||
+        !ctxRef.current.ctx
+      ) {
+        let nextCtx: CanvasRenderingContext2D | null = null;
+        if (wantHdr) {
+          try {
+            nextCtx = canvas.getContext('2d', { colorSpace: 'display-p3' } as CanvasRenderingContext2DSettings);
+          } catch {
+            nextCtx = null;
+          }
         }
+        if (!nextCtx) {
+          nextCtx = canvas.getContext('2d');
+        }
+        ctxRef.current = { canvas, hdr: wantHdr, ctx: nextCtx };
       }
-      if (!ctx) {
-        ctx = canvas.getContext('2d');
-      }
+      const ctx = ctxRef.current.ctx;
       if (!ctx) return;
 
       const p = propsRef.current;
@@ -1034,15 +1066,28 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
           }
         }
 
-        const shade = ctx.createRadialGradient(-r * 0.36, -r * 0.36, r * 0.08, 0, 0, r);
-        shade.addColorStop(0, 'rgba(255,255,255,0.72)');
-        shade.addColorStop(0.24, 'rgba(255,255,255,0.16)');
-        shade.addColorStop(0.72, 'rgba(0,0,0,0.08)');
-        shade.addColorStop(1, 'rgba(0,0,0,0.48)');
-        ctx.fillStyle = shade;
-        ctx.beginPath();
-        ctx.arc(0, 0, r, 0, Math.PI * 2);
-        ctx.fill();
+        if (!ballShadeSpriteRef.current) {
+          const sprite = document.createElement('canvas');
+          const spriteSize = 64;
+          const half = spriteSize / 2;
+          sprite.width = spriteSize;
+          sprite.height = spriteSize;
+          const sctx = sprite.getContext('2d');
+          if (sctx) {
+            sctx.translate(half, half);
+            const shade = sctx.createRadialGradient(-half * 0.36, -half * 0.36, half * 0.08, 0, 0, half);
+            shade.addColorStop(0, 'rgba(255,255,255,0.72)');
+            shade.addColorStop(0.24, 'rgba(255,255,255,0.16)');
+            shade.addColorStop(0.72, 'rgba(0,0,0,0.08)');
+            shade.addColorStop(1, 'rgba(0,0,0,0.48)');
+            sctx.fillStyle = shade;
+            sctx.beginPath();
+            sctx.arc(0, 0, half, 0, Math.PI * 2);
+            sctx.fill();
+          }
+          ballShadeSpriteRef.current = sprite;
+        }
+        ctx.drawImage(ballShadeSpriteRef.current, -r, -r, r * 2, r * 2);
 
         if (highQuality && !ball.pocketed) {
           // Subtle bottom rim bounce from felt illumination + crisp studio key highlight
@@ -1497,6 +1542,12 @@ export const BilliardCanvas: React.FC<BilliardCanvasProps> = ({
     return () => {
       kickRenderRef.current = () => {};
       if (rafId) cancelAnimationFrame(rafId);
+      tableCacheCanvasRef.current = null;
+      tableCacheKeyRef.current = '';
+      ballShadeSpriteRef.current = null;
+      feltPatternRef.current = null;
+      feltPatternTableIdRef.current = '';
+      ctxRef.current = { canvas: null, hdr: false, ctx: null };
     };
   }, [ballsRef, pendingEventsRef, strikeFlashRef]);
 

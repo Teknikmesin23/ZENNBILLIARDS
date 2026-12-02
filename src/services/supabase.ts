@@ -5,6 +5,7 @@ import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { DEFAULT_KEY_BINDINGS, normalizeKeyBindings } from '../game/controls.ts';
 import { getMakassarDateKey } from '../game/dailyReward.ts';
 import { computeMatchRewards } from '../game/elo.ts';
+import { isLevelMilestoneAvatarId } from '../game/level.ts';
 import {
   getBrowserTimezoneRegion,
   isRealRegisteredPlayer,
@@ -276,6 +277,8 @@ const PROFILE_SELECT_BASE =
   'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, created_at';
 const PROFILE_SELECT_EXTENDED =
   'user_id, player_id, display_name, avatar_url, rank_tier, rank_division, rank_points, active_background, owned_backgrounds, highest_rank_points, claimed_tier_rewards, owned_items, equipped_cue, equipped_table, equipped_venue, equipped_frame, equipped_effect, equipped_avatar, daily_streak, last_daily_claim, xp, level, likes_count, created_at';
+const PROFILE_SELECT_WITH_MILESTONES =
+  `${PROFILE_SELECT_EXTENDED}, lifetime_xp, claimed_level_milestones`;
 
 export async function fetchMyWalletCoinsViaSupabase(uid?: string): Promise<number | undefined> {
   if (!supabase || !isSupabaseSessionActive()) return undefined;
@@ -303,22 +306,44 @@ function isMissingColumnOrRpcError(err: unknown): boolean {
   );
 }
 
+let cachedProfileSelectTier: 'milestones' | 'extended' | 'base' = 'milestones';
+
 async function selectProfileRowWithFallback(uid: string): Promise<{
   row: Record<string, unknown> | null;
   error: { code?: string; message?: string } | null;
 }> {
   if (!supabase) return { row: null, error: { message: 'Supabase unavailable' } };
-  const extRes = await supabase
-    .from('profiles')
-    .select(PROFILE_SELECT_EXTENDED)
-    .eq('user_id', uid)
-    .maybeSingle();
-  if (!extRes.error) {
-    return { row: (extRes.data as Record<string, unknown> | null) ?? null, error: null };
+
+  if (cachedProfileSelectTier === 'milestones') {
+    const milestoneRes = await supabase
+      .from('profiles')
+      .select(PROFILE_SELECT_WITH_MILESTONES)
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (!milestoneRes.error) {
+      return { row: (milestoneRes.data as Record<string, unknown> | null) ?? null, error: null };
+    }
+    if (!isMissingColumnOrRpcError(milestoneRes.error)) {
+      return { row: null, error: milestoneRes.error };
+    }
+    cachedProfileSelectTier = 'extended';
   }
-  if (!isMissingColumnOrRpcError(extRes.error)) {
-    return { row: null, error: extRes.error };
+
+  if (cachedProfileSelectTier === 'extended') {
+    const extRes = await supabase
+      .from('profiles')
+      .select(PROFILE_SELECT_EXTENDED)
+      .eq('user_id', uid)
+      .maybeSingle();
+    if (!extRes.error) {
+      return { row: (extRes.data as Record<string, unknown> | null) ?? null, error: null };
+    }
+    if (!isMissingColumnOrRpcError(extRes.error)) {
+      return { row: null, error: extRes.error };
+    }
+    cachedProfileSelectTier = 'base';
   }
+
   const baseRes = await supabase
     .from('profiles')
     .select(PROFILE_SELECT_BASE)
@@ -396,6 +421,18 @@ export async function syncSupabaseUserProfile(
             if (parsed.lastDailyClaim !== undefined) rowObj.last_daily_claim = parsed.lastDailyClaim;
             if (typeof parsed.highestRankPoints === 'number') {
               rowObj.highest_rank_points = parsed.highestRankPoints;
+            }
+            if (typeof parsed.level === 'number') {
+              rowObj.level = parsed.level;
+            }
+            if (typeof parsed.xp === 'number') {
+              rowObj.xp = parsed.xp;
+            }
+            if (typeof parsed.lifetimeXp === 'number') {
+              rowObj.lifetime_xp = parsed.lifetimeXp;
+            }
+            if (parsed.claimedLevelMilestones) {
+              rowObj.claimed_level_milestones = parsed.claimedLevelMilestones;
             }
             rowObj.claimed_tier_rewards = parsed.claimedTierRewards;
           }
@@ -838,11 +875,12 @@ export async function equipShopItemViaSupabase(
     return { ok: false, error: 'Not signed in' };
   }
 
+  const isMilestoneAvatar = isLevelMilestoneAvatarId(itemId);
   const item = SHOP_CATALOG.find((i) => i.id === itemId);
-  if (!item) return { ok: false, error: 'Item not found' };
+  if (!item && !isMilestoneAvatar) return { ok: false, error: 'Item not found' };
 
   const owned = new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(base.ownedItems || [])]);
-  if (!owned.has(item.id) && (item.price > 0 || item.unlockTier)) {
+  if (!owned.has(itemId) && (isMilestoneAvatar || (item && (item.price > 0 || item.unlockTier)))) {
     return { ok: false, error: 'Item not owned yet' };
   }
 
@@ -852,6 +890,15 @@ export async function equipShopItemViaSupabase(
     });
     if (error) {
       const info = extractSupabaseErrorInfo(error);
+      if (isMilestoneAvatar && owned.has(itemId)) {
+        const updated = await updateSupabaseProfileFields(base.uid, {
+          avatar: itemId,
+          customAvatarUrl: '',
+        });
+        if (updated) {
+          return { ok: true, profile: updated };
+        }
+      }
       if (isMissingColumnOrRpcError(error)) {
         return {
           ok: false,
@@ -863,20 +910,31 @@ export async function equipShopItemViaSupabase(
 
     const parsed = parseShopMutationPayload(data);
     if (!parsed.ok) {
+      if (isMilestoneAvatar && owned.has(itemId)) {
+        const updated = await updateSupabaseProfileFields(base.uid, {
+          avatar: itemId,
+          customAvatarUrl: '',
+        });
+        if (updated) {
+          return { ok: true, profile: updated };
+        }
+      }
       return { ok: false, error: parsed.error || 'Equip rejected by server' };
     }
 
     const nextOwned = Array.from(
-      new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(parsed.ownedItems || [...owned, item.id])]),
+      new Set([...DEFAULT_FREE_OWNED_ITEMS, ...(parsed.ownedItems || [...owned, itemId])]),
     );
+    const category = isMilestoneAvatar ? 'avatar' : item?.category;
     const patch = {
       ownedItems: nextOwned,
-      equippedCue: parsed.equippedCue || (item.category === 'cue' ? item.id : base.equippedCue),
-      equippedTable: parsed.equippedTable || (item.category === 'table' ? item.id : base.equippedTable),
-      equippedVenue: parsed.equippedVenue || (item.category === 'venue' ? item.id : base.equippedVenue || 'venue_billiard_cafe'),
-      equippedEffect: parsed.equippedEffect || (item.category === 'effect' ? item.id : base.equippedEffect),
-      avatar: parsed.equippedAvatar || (item.category === 'avatar' ? item.id : base.avatar),
-      frame: parsed.equippedFrame || (item.category === 'frame' ? item.id : base.frame),
+      equippedCue: parsed.equippedCue || (category === 'cue' ? itemId : base.equippedCue),
+      equippedTable: parsed.equippedTable || (category === 'table' ? itemId : base.equippedTable),
+      equippedVenue: parsed.equippedVenue || (category === 'venue' ? itemId : base.equippedVenue || 'venue_billiard_cafe'),
+      equippedEffect: parsed.equippedEffect || (category === 'effect' ? itemId : base.equippedEffect),
+      avatar: parsed.equippedAvatar || (category === 'avatar' ? itemId : base.avatar),
+      ...(category === 'avatar' ? { customAvatarUrl: '' } : {}),
+      frame: parsed.equippedFrame || (category === 'frame' ? itemId : base.frame),
     };
     saveLocalSupabaseExtras(base.uid, patch);
 
@@ -890,6 +948,7 @@ export async function equipShopItemViaSupabase(
         equippedVenue: patch.equippedVenue,
         equippedEffect: patch.equippedEffect,
         avatar: patch.avatar,
+        customAvatarUrl: category === 'avatar' ? '' : base.customAvatarUrl,
         frame: patch.frame,
         updatedAt: new Date().toISOString(),
       },
@@ -1132,6 +1191,7 @@ export async function recordQuickAiMatchViaSupabase(params: {
   currentProfile?: UserProfile;
 }): Promise<{
   ok: boolean;
+  alreadySettled?: boolean;
   xpEarned?: number;
   coinsEarned?: number;
   baseCoinsEarned?: number;
@@ -1146,20 +1206,10 @@ export async function recordQuickAiMatchViaSupabase(params: {
   const cleanFee = Math.max(0, Math.floor(params.entryFee || 0));
   const cleanShots = Math.max(0, Math.floor(params.shots || 0));
   const cleanDuration = Math.max(0, Math.floor(params.duration || 0));
-  const expected = computeMatchRewards(
-    params.won,
-    cleanFee,
-    cleanShots,
-    params.gameMode || 'quick_match',
-    true,
-    base.rankPoints ?? 0,
-    '1v1',
-  );
-  const xpEarned = expected.xpEarned;
+  // Quick Match / Friend Match / Practice never grant Account XP
+  const xpEarned = 0;
   const ratingDelta = cleanShots > 0 ? (params.won ? 14 : -7) : 0;
   const prevExtras = loadLocalSupabaseExtras(base.uid);
-  const nextXp = base.xp + xpEarned;
-  const nextLevel = Math.max(1, 1 + Math.floor(nextXp / 150));
   const stats =
     cleanShots > 0
       ? applyCompletedMatchToStats(base.stats, {
@@ -1175,6 +1225,7 @@ export async function recordQuickAiMatchViaSupabase(params: {
   let baseCoinsEarned = 0;
   let betCoinsWon = 0;
   let syncedWallet = false;
+  let alreadySettled = false;
 
   if (supabase && isSupabaseSessionActive()) {
     try {
@@ -1199,9 +1250,23 @@ export async function recordQuickAiMatchViaSupabase(params: {
         });
       }
 
-      if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
+      if (rpcRes.error) {
+        if (!isMissingColumnOrRpcError(rpcRes.error)) {
+          return {
+            ok: false,
+            error: extractSupabaseErrorInfo(rpcRes.error).message || 'Quick Match settlement failed',
+          };
+        }
+      } else if (rpcRes.data && typeof rpcRes.data === 'object') {
         const rec = rpcRes.data as Record<string, unknown>;
+        if (rec.ok === false) {
+          return {
+            ok: false,
+            error: typeof rec.error === 'string' && rec.error ? rec.error : 'Quick Match settlement rejected by server',
+          };
+        }
         if (rec.ok === true) {
+          alreadySettled = Boolean(rec.already_settled);
           if (typeof rec.coins === 'number') {
             nextCoins = Math.max(0, Math.floor(rec.coins));
             syncedWallet = true;
@@ -1222,42 +1287,49 @@ export async function recordQuickAiMatchViaSupabase(params: {
           }
         }
       }
-    } catch {
-      // Non-fatal fallback below for stats
+    } catch (err) {
+      return {
+        ok: false,
+        error: extractSupabaseErrorInfo(err).message || 'Network error settling Quick Match',
+      };
     }
   }
 
+  const shouldIncrementStats = cleanShots > 0 && !alreadySettled;
+  const nextRating = shouldIncrementStats ? Math.max(400, base.rating + ratingDelta) : base.rating;
+  const nextWins = base.wins + (shouldIncrementStats && params.won ? 1 : 0);
+  const nextLosses = base.losses + (shouldIncrementStats && !params.won ? 1 : 0);
+  const nextMatches = base.matches + (shouldIncrementStats ? 1 : 0);
+  const nextStats = shouldIncrementStats ? stats : base.stats;
+
   saveLocalSupabaseExtras(base.uid, {
     coinDelta: syncedWallet ? 0 : (prevExtras.coinDelta || 0),
-    xp: nextXp,
-    level: nextLevel,
-    rating: Math.max(400, base.rating + ratingDelta),
-    wins: base.wins + (cleanShots > 0 && params.won ? 1 : 0),
-    losses: base.losses + (cleanShots > 0 && !params.won ? 1 : 0),
-    matches: base.matches + (cleanShots > 0 ? 1 : 0),
-    stats,
+    rating: nextRating,
+    wins: nextWins,
+    losses: nextLosses,
+    matches: nextMatches,
+    stats: nextStats,
   });
 
   const updated: UserProfile = {
     ...base,
     coins: nextCoins,
-    xp: nextXp,
-    level: nextLevel,
-    rating: Math.max(400, base.rating + ratingDelta),
-    wins: base.wins + (cleanShots > 0 && params.won ? 1 : 0),
-    losses: base.losses + (cleanShots > 0 && !params.won ? 1 : 0),
-    matches: base.matches + (cleanShots > 0 ? 1 : 0),
-    stats,
+    rating: nextRating,
+    wins: nextWins,
+    losses: nextLosses,
+    matches: nextMatches,
+    stats: nextStats,
     updatedAt: new Date().toISOString(),
   };
 
   return {
     ok: true,
+    alreadySettled,
     xpEarned,
     coinsEarned,
     baseCoinsEarned,
     betCoinsWon,
-    ratingDelta,
+    ratingDelta: shouldIncrementStats ? ratingDelta : 0,
     profile: updated,
   };
 }
@@ -1437,6 +1509,7 @@ export async function fetchSupabaseMatchHistory(
       const opp = oppMap.get(String(d.opponent_user_id || ''));
       const won = Boolean(d.won);
       const isBotOpp = String(d.opponent_type || '').toLowerCase() === 'bot';
+      const gameMode = d.game_mode ? String(d.game_mode) : undefined;
       return {
         matchId: String(d.app_match_id || d.match_id || ''),
         opponentName: opp?.display_name || (isBotOpp ? 'Calibrated Bot' : 'Opponent'),
@@ -1444,11 +1517,11 @@ export async function fetchSupabaseMatchHistory(
         result: won ? 'win' : 'loss',
         shots: 0,
         duration: 0,
-        xpEarned: won ? 45 : 15,
+        xpEarned: gameMode === 'online_ranked' ? (won ? 120 : 45) : 0,
         coinsEarned: 0,
         ratingDelta: Number(d.rank_points_change || 0),
         createdAt: String(d.finished_at || ''),
-        gameMode: d.game_mode ? String(d.game_mode) : undefined,
+        gameMode,
         ballMode: d.ball_mode ? String(d.ball_mode) : undefined,
       };
     });
@@ -1540,7 +1613,7 @@ export async function invokeRankedReferee(
   action: RankedRefereeAction,
   params: RankedRefereeRequestParams,
 ): Promise<RankedRefereeNormalizedState> {
-  if (!supabase || !isSupabaseSessionActive()) {
+  if (!supabase || !SUPABASE_URL || !SUPABASE_PUBLISHABLE_KEY || !isSupabaseSessionActive()) {
     return parseRankedRefereeResponse(
       { ok: false, code: 'UNAUTHORIZED', error: 'Supabase session is not active.' },
       params.matchId,
@@ -1567,36 +1640,63 @@ export async function invokeRankedReferee(
     );
   }
 
-  const maxAttempts = action === 'state' ? 2 : 3;
+  const endpointUrl = `${SUPABASE_URL.replace(/\/+$/, '')}/functions/v1/ranked-referee`;
+  const timeoutMs = action === 'state' ? 8_000 : 10_000;
+  const maxAttempts = action === 'state' ? 2 : 2;
+
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const token = await getSupabaseAccessToken();
+    if (!token) {
+      return parseRankedRefereeResponse(
+        { ok: false, code: 'UNAUTHORIZED', error: 'Ranked JWT session expired.' },
+        params.matchId,
+      );
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const { data, error } = await supabase.functions.invoke('ranked-referee', {
-        body,
+      const response = await fetch(endpointUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
       });
 
-      if (!error) {
-        return parseRankedRefereeResponse(data, params.matchId);
+      let parsedBody: Record<string, unknown> | null = null;
+      try {
+        const text = await response.text();
+        if (text) {
+          const obj = JSON.parse(text);
+          if (obj && typeof obj === 'object') {
+            parsedBody = obj as Record<string, unknown>;
+          }
+        }
+      } catch {
+        // Ignore non-JSON body
       }
 
-      // Extract structured JSON payload from FunctionsHttpError Response context if present
-      let errBody: Record<string, unknown> | null = null;
-      const errAny = error as unknown as { context?: unknown; message?: string; status?: number };
-      if (errAny?.context && typeof (errAny.context as Response).json === 'function') {
-        try {
-          const parsedCtx = await (errAny.context as Response).clone().json();
-          if (parsedCtx && typeof parsedCtx === 'object') {
-            errBody = parsedCtx as Record<string, unknown>;
-          }
-        } catch {
-          // Ignore non-JSON error body
-        }
+      if (response.ok) {
+        return parseRankedRefereeResponse(parsedBody || { ok: true }, params.matchId);
       }
 
       const combinedPayload: Record<string, unknown> = {
         ok: false,
-        ...(errBody || {}),
-        error: String(errBody?.error || errBody?.message || errAny?.message || 'Ranked referee error'),
-        code: String(errBody?.code || errBody?.error_code || (errAny?.status ? `HTTP_${errAny.status}` : 'REFEREE_ERROR')),
+        ...(parsedBody || {}),
+        error: String(
+          parsedBody?.error ||
+            parsedBody?.message ||
+            `Ranked referee HTTP ${response.status}`,
+        ),
+        code: String(
+          parsedBody?.code ||
+            parsedBody?.error_code ||
+            (response.status === 401 ? 'UNAUTHORIZED' : `HTTP_${response.status}`),
+        ),
       };
 
       const normalized = parseRankedRefereeResponse(combinedPayload, params.matchId);
@@ -1607,15 +1707,26 @@ export async function invokeRankedReferee(
       }
 
       if (attempt < maxAttempts && isTransientRefereeError(normalized.code, normalized.error)) {
-        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+        await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
         continue;
       }
 
       return normalized;
     } catch (err) {
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      if (isAbort) {
+        return parseRankedRefereeResponse(
+          {
+            ok: false,
+            code: 'TIMEOUT',
+            error: `Ranked referee timed out after ${Math.round(timeoutMs / 1000)}s.`,
+          },
+          params.matchId,
+        );
+      }
       const info = extractSupabaseErrorInfo(err);
       if (attempt < maxAttempts && isTransientRefereeError(info.code, info.message)) {
-        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+        await new Promise((resolve) => setTimeout(resolve, 300 * attempt));
         continue;
       }
       return parseRankedRefereeResponse(
@@ -1626,6 +1737,8 @@ export async function invokeRankedReferee(
         },
         params.matchId,
       );
+    } finally {
+      clearTimeout(timer);
     }
   }
 

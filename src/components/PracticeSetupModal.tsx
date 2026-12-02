@@ -62,7 +62,7 @@ export const PracticeSetupModal: React.FC<PracticeSetupModalProps> = ({
   const cueStats = getCueStats(activeCue?.id);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -70,9 +70,9 @@ export const PracticeSetupModal: React.FC<PracticeSetupModalProps> = ({
         className="max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Clean Header */}
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
           <div className="min-w-0">
-            <h2 className="font-display text-xl sm:text-2xl font-black text-zinc-50 tracking-wide truncate">
+            <h2 className="font-display text-lg sm:text-2xl font-black text-zinc-50 tracking-wide truncate">
               {t(lang, 'practiceArena')}
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5 truncate">
@@ -90,13 +90,13 @@ export const PracticeSetupModal: React.FC<PracticeSetupModalProps> = ({
         </div>
 
         {/* Scrollable Luxury Body */}
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-5">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-5">
           {/* 1. Play Mode Selector */}
           <div className="space-y-2">
             <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
               {isId ? 'Pilih Mode Bermain' : 'Play Mode'}
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 min-[340px]:grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
               {(
                 [
                   { id: 'vs_ai', label: t(lang, 'vsComputer'), icon: Bot, desc: '1v1 AI' },
@@ -193,7 +193,7 @@ export const PracticeSetupModal: React.FC<PracticeSetupModalProps> = ({
             <span className="block text-[11px] font-bold uppercase tracking-wider text-zinc-400">
               {isId ? 'Aturan Permainan' : 'Billiard Rules'}
             </span>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
               <button
                 type="button"
                 data-testid="practice-variant-8ball"
@@ -359,11 +359,11 @@ export const PracticeSetupModal: React.FC<PracticeSetupModalProps> = ({
         </div>
 
         {/* Sticky Docked CTA Footer */}
-        <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-5 py-3 rounded-2xl neu-surface text-sm font-bold text-zinc-200 whitespace-nowrap cursor-pointer"
+            className="px-3.5 sm:px-5 py-3 rounded-2xl neu-surface text-sm font-bold text-zinc-200 whitespace-nowrap cursor-pointer"
           >
             {isId ? 'Batal' : 'Cancel'}
           </button>

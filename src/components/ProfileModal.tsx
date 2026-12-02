@@ -15,6 +15,12 @@ import {
   resolveEquippedBackground,
 } from '../game/backgrounds.ts';
 import { AVATAR_ASSETS, SHOP_CATALOG } from '../game/constants.ts';
+import {
+  getLevelProgressFromLifetimeXp,
+  LEVEL_MILESTONES,
+  normalizeClaimedLevelMilestones,
+  resolveLifetimeXpFromProfile,
+} from '../game/level.ts';
 import { formatPlayerId, stripPlayerId } from '../game/playerId.ts';
 import { getRankFromPoints, normalizePlayerStats } from '../game/rank.ts';
 import type { UserProfile } from '../game/types.ts';
@@ -24,7 +30,7 @@ import { t, type Language } from '../services/i18n.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { ProfileBackgroundLayer } from './ProfileBackgroundLayer.tsx';
 import { RankShieldIcon } from './RankBadge.tsx';
-import { isTierAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
+import { isSpecialSvgAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
 
 interface MatchHistoryItem {
   matchId: string;
@@ -53,6 +59,7 @@ interface ProfileModalProps {
   isSupabaseAccount?: boolean;
   initialTab?: 'stats' | 'customize';
   onSaveProfile: (payload: SaveProfilePayload) => Promise<void>;
+  onQuickEquip?: (itemId: string) => void;
   onEquipBackground?: (backgroundId: string) => Promise<{ ok: boolean; error?: string }>;
   onOpenRankTiers?: () => void;
   onOpenGuild?: () => void;
@@ -67,6 +74,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   isSupabaseAccount = false,
   initialTab = 'stats',
   onSaveProfile,
+  onQuickEquip,
   onEquipBackground,
   onOpenRankTiers,
   onOpenGuild,
@@ -139,13 +147,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const winRate = profile.matches > 0 ? Math.round((profile.wins / profile.matches) * 100) : 0;
   const stats = normalizePlayerStats(profile.stats);
   const rank = getRankFromPoints(profile.rankPoints ?? 0);
+  const levelProgress = getLevelProgressFromLifetimeXp(resolveLifetimeXpFromProfile(profile));
+  const claimedMilestoneSet = new Set(normalizeClaimedLevelMilestones(profile.claimedLevelMilestones));
   const ownedBackgrounds = normalizeOwnedBackgrounds(profile.ownedBackgrounds);
   const activeBackgroundId = resolveEquippedBackground(profile.equippedBackground, ownedBackgrounds);
   const displayedBackgroundId = previewBackgroundId || activeBackgroundId;
   const displayedBgDef = getProfileBackground(displayedBackgroundId);
-  const ownedAvatars = SHOP_CATALOG.filter(
+  const ownedCatalogAvatars = SHOP_CATALOG.filter(
     (i) => i.category === 'avatar' && profile.ownedItems.includes(i.id),
   );
+  const ownedMilestoneAvatars = LEVEL_MILESTONES.filter((m) =>
+    profile.ownedItems.includes(m.avatarId),
+  ).map((m) => ({
+    id: m.avatarId,
+    name: m.avatarName,
+  }));
+  const ownedAvatarOptions = [
+    ...ownedCatalogAvatars.map((item) => ({ id: item.id, name: item.name })),
+    ...ownedMilestoneAvatars.filter(
+      (m) => !ownedCatalogAvatars.some((item) => item.id === m.id),
+    ),
+  ];
   const ownedFrames = SHOP_CATALOG.filter(
     (i) => i.category === 'frame' && profile.ownedItems.includes(i.id),
   );
@@ -338,7 +360,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           : 'Guest';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -346,9 +368,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         className="w-full max-w-2xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Clean Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <h2 className="font-display text-xl font-black text-[#f8f5ee] truncate">{t(language, 'profile')}</h2>
+        <div className="flex items-center justify-between px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3 sm:pb-3.5 border-b border-white/10 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="font-display text-lg sm:text-xl font-black text-[#f8f5ee] truncate">{t(language, 'profile')}</h2>
             <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/12 text-[10px] font-bold text-amber-300 shrink-0">
               {providerLabel}
             </span>
@@ -364,7 +386,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         </div>
 
         {/* Scrollable Content Body */}
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4">
           {/* Redesigned Luxury Player Dossier Banner */}
           <div
             data-testid="profile-dossier-card"
@@ -378,31 +400,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             />
 
             {/* Top Metallic Brass Bar Strip */}
-            <div className="relative z-10 flex items-center justify-between gap-2 px-4 py-2 bg-gradient-to-r from-[#171923]/95 via-[#1f1c14]/90 to-[#171923]/95 border-b border-amber-400/25">
+            <div className="relative z-10 flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-gradient-to-r from-[#171923]/95 via-[#1f1c14]/90 to-[#171923]/95 border-b border-amber-400/25">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="font-display text-[11px] font-black tracking-[0.16em] text-amber-300 uppercase whitespace-nowrap">
+                <span className="font-display text-[10px] sm:text-[11px] font-black tracking-[0.14em] sm:tracking-[0.16em] text-amber-300 uppercase whitespace-nowrap">
                   ZENN <span className="text-[#f8f5ee]">DOSSIER</span>
                 </span>
                 <span className="px-1.5 py-0.5 rounded bg-white/[0.07] border border-white/12 text-[9px] font-bold text-zinc-200 shrink-0">
                   {providerLabel}
                 </span>
-                {onOpenGuild ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      audioEngine.playClick();
-                      onOpenGuild();
-                    }}
-                    className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400/12 hover:bg-amber-400/22 border border-amber-300/35 text-[10px] font-bold text-amber-200 truncate cursor-pointer transition-colors"
-                  >
-                    <Shield className="w-3 h-3 text-amber-300 shrink-0" />
-                    <span className="truncate">
-                      {profile.guildName && profile.guildTag
-                        ? `[${profile.guildTag}] ${profile.guildName}`
-                        : t(language, 'noGuildYetLabel')}
-                    </span>
-                  </button>
-                ) : null}
               </div>
 
               <button
@@ -413,14 +418,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   audioEngine.playClick();
                   setActiveTab('customize');
                 }}
-                className="w-7 h-7 rounded-lg bg-black/50 hover:bg-amber-400/20 border border-white/15 hover:border-amber-300/45 flex items-center justify-center text-[#e2d6be] hover:text-amber-200 cursor-pointer transition-colors shrink-0"
+                className="w-8 h-8 rounded-lg bg-black/50 hover:bg-amber-400/20 border border-white/15 hover:border-amber-300/45 flex items-center justify-center text-[#e2d6be] hover:text-amber-200 cursor-pointer transition-colors shrink-0"
               >
                 <Settings className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {previewBackgroundId && (
-              <div className="relative z-10 mx-4 mt-3 flex items-center justify-between gap-2 rounded-xl bg-black/65 border border-amber-300/40 px-3 py-1.5 text-[11px]">
+              <div className="relative z-10 mx-3 sm:mx-4 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-black/65 border border-amber-300/40 px-3 py-1.5 text-[11px]">
                 <span className="font-bold text-amber-200 flex items-center gap-1.5 min-w-0">
                   <Eye className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                   <span className="truncate">
@@ -440,97 +445,149 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               </div>
             )}
 
-            {/* Main Horizontal Dossier Body */}
-            <div className="relative z-10 p-4 sm:p-5 flex items-center justify-between gap-3 sm:gap-5">
-              <div className="flex items-center gap-3.5 sm:gap-4 min-w-0 flex-1">
-                {/* Left Avatar + LV Plaque */}
-                <div className="flex flex-col items-center gap-1.5 shrink-0">
-                  <PlayerAvatar
-                    avatarId={avatar}
-                    customAvatarUrl={customAvatarUrl}
-                    frameId={frame}
-                    username={username || profile.username}
-                    size="xl"
-                  />
-                  <span className="px-2.5 py-0.5 rounded-md bg-black/75 border border-amber-300/50 text-[10px] font-mono-tabular font-black text-amber-300 shadow">
-                    LV.{profile.level}
-                  </span>
-                </div>
-
-                {/* Center Identity Info */}
-                <div className="space-y-1.5 min-w-0 flex-1">
-                  <div className="font-display text-lg sm:text-2xl font-black text-[#f8f5ee] truncate drop-shadow-sm">
-                    {username || profile.username}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 text-xs font-bold truncate">
-                    <Shield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    {profile.guildName && profile.guildTag ? (
-                      <span className="text-amber-200 truncate">
-                        [{profile.guildTag}] {profile.guildName}
-                      </span>
-                    ) : (
-                      <span className="text-[#c5b9a3] truncate">{t(language, 'noGuildYetLabel')}</span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/50 border border-sky-300/30 text-xs font-mono-tabular font-black text-sky-200">
-                      <ThumbsUp className="w-3.5 h-3.5 text-sky-300" />
-                      <span data-testid="profile-likes-count">{(profile.likesCount ?? 0).toLocaleString()}</span>
-                      <span className="text-[10px] font-sans font-bold text-sky-200/80">
-                        {t(language, 'likesLabel')}
-                      </span>
+            {/* Main Dossier Body (responsive across 320px mobile & desktop) */}
+            <div className="relative z-10 p-3.5 sm:p-5 space-y-3">
+              <div className="flex items-start sm:items-center justify-between gap-2.5 sm:gap-5">
+                <div className="flex items-start sm:items-center gap-2.5 sm:gap-4 min-w-0 flex-1">
+                  {/* Left Avatar + LV Plaque */}
+                  <div className="flex flex-col items-center gap-1.5 shrink-0">
+                    <div className="sm:hidden">
+                      <PlayerAvatar
+                        avatarId={avatar}
+                        customAvatarUrl={customAvatarUrl}
+                        frameId={frame}
+                        username={username || profile.username}
+                        size="lg"
+                      />
+                    </div>
+                    <div className="hidden sm:block">
+                      <PlayerAvatar
+                        avatarId={avatar}
+                        customAvatarUrl={customAvatarUrl}
+                        frameId={frame}
+                        username={username || profile.username}
+                        size="xl"
+                      />
+                    </div>
+                    <span className="px-2 py-0.5 rounded-md bg-black/75 border border-amber-300/50 text-[10px] font-mono-tabular font-black text-amber-300 shadow whitespace-nowrap">
+                      LV.{levelProgress.level}
+                      {levelProgress.isMaxLevel ? ' MAX' : ''}
                     </span>
+                  </div>
 
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-tabular font-bold text-[#e2d6be]">
-                      <span>
-                        ID: <span className="text-amber-300">{formatPlayerId(profile.playerId)}</span>
-                      </span>
+                  {/* Center Identity Info */}
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <div className="font-display text-base sm:text-2xl font-black text-[#f8f5ee] leading-tight break-words line-clamp-2 drop-shadow-sm">
+                      {username || profile.username}
+                    </div>
+
+                    {onOpenGuild ? (
                       <button
                         type="button"
-                        onClick={() => void handleCopyId()}
-                        aria-label={t(language, 'copyId')}
-                        title={t(language, 'copyId')}
-                        className="p-0.5 rounded hover:bg-white/15 text-[#f4f1ea] hover:text-amber-300 cursor-pointer transition-colors"
+                        onClick={() => {
+                          audioEngine.playClick();
+                          onOpenGuild();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-black/45 hover:bg-amber-400/18 border border-amber-300/25 text-[11px] sm:text-xs font-bold text-left max-w-full cursor-pointer transition-colors"
                       >
-                        {copiedId ? <Check className="w-3.5 h-3.5 text-amber-300" /> : <Copy className="w-3.5 h-3.5" />}
+                        <Shield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        {profile.guildName && profile.guildTag ? (
+                          <span className="text-amber-200 break-words leading-snug">
+                            [{profile.guildTag}] {profile.guildName}
+                          </span>
+                        ) : (
+                          <span className="text-[#c5b9a3] break-words leading-snug">{t(language, 'noGuildYetLabel')}</span>
+                        )}
                       </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5 text-xs font-bold min-w-0">
+                        <Shield className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        {profile.guildName && profile.guildTag ? (
+                          <span className="text-amber-200 break-words leading-snug">
+                            [{profile.guildTag}] {profile.guildName}
+                          </span>
+                        ) : (
+                          <span className="text-[#c5b9a3] break-words leading-snug">{t(language, 'noGuildYetLabel')}</span>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/50 border border-sky-300/30 text-xs font-mono-tabular font-black text-sky-200 whitespace-nowrap">
+                        <ThumbsUp className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                        <span data-testid="profile-likes-count">{(profile.likesCount ?? 0).toLocaleString()}</span>
+                        <span className="text-[10px] font-sans font-bold text-sky-200/80">
+                          {t(language, 'likesLabel')}
+                        </span>
+                      </span>
+
+                      <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/50 border border-white/15 text-xs font-mono-tabular font-bold text-[#e2d6be] whitespace-nowrap">
+                        <span>
+                          ID: <span className="text-amber-300">{formatPlayerId(profile.playerId)}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyId()}
+                          aria-label={t(language, 'copyId')}
+                          title={t(language, 'copyId')}
+                          className="p-1 rounded hover:bg-white/15 text-[#f4f1ea] hover:text-amber-300 cursor-pointer transition-colors"
+                        >
+                          {copiedId ? <Check className="w-3.5 h-3.5 text-amber-300" /> : <Copy className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
                     </div>
                   </div>
+                </div>
+
+                {/* Right Rank Crest Medallion */}
+                <div className="flex flex-col items-center gap-1.5 shrink-0">
+                  {onOpenRankTiers ? (
+                    <button
+                      type="button"
+                      data-testid="profile-rank-tiers-btn"
+                      onClick={() => {
+                        audioEngine.playClick();
+                        onOpenRankTiers();
+                      }}
+                      title={`${rank.label} (${rank.points} RP)`}
+                      aria-label={`${rank.label} — ${t(language, 'viewRankTiers')}`}
+                      className="group flex flex-col items-center gap-1 cursor-pointer"
+                    >
+                      <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-black/60 group-hover:bg-black/80 border border-amber-300/45 group-hover:border-amber-300/85 flex items-center justify-center shadow-[0_0_24px_rgba(245,158,11,0.18)] transition-all">
+                        <RankShieldIcon tier={rank.tier} className="w-8 h-8 sm:w-11 sm:h-11 drop-shadow" />
+                      </div>
+                      <span className="px-2 py-0.5 rounded-md bg-black/60 border border-amber-300/35 text-[9px] sm:text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                        <span className="sm:hidden">{isId ? 'Tier Rank' : 'Rank Tiers'}</span>
+                        <span className="hidden sm:inline">{t(language, 'viewRankTiers')}</span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div
+                      title={`${rank.label} (${rank.points} RP)`}
+                      aria-label={rank.label}
+                      className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-black/60 border border-amber-300/40 flex items-center justify-center shadow-inner"
+                    >
+                      <RankShieldIcon tier={rank.tier} className="w-8 h-8 sm:w-11 sm:h-11 drop-shadow" />
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Right Rank Crest Medallion */}
-              <div className="flex flex-col items-center gap-1.5 shrink-0">
-                {onOpenRankTiers ? (
-                  <button
-                    type="button"
-                    data-testid="profile-rank-tiers-btn"
-                    onClick={() => {
-                      audioEngine.playClick();
-                      onOpenRankTiers();
-                    }}
-                    title={`${rank.label} (${rank.points} RP)`}
-                    aria-label={`${rank.label} — ${t(language, 'viewRankTiers')}`}
-                    className="group flex flex-col items-center gap-1.5 cursor-pointer"
-                  >
-                    <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-black/60 group-hover:bg-black/80 border border-amber-300/45 group-hover:border-amber-300/85 flex items-center justify-center shadow-[0_0_24px_rgba(245,158,11,0.18)] transition-all">
-                      <RankShieldIcon tier={rank.tier} className="w-10 h-10 sm:w-11 sm:h-11 drop-shadow" />
-                    </div>
-                    <span className="px-2 py-0.5 rounded-md bg-black/60 border border-amber-300/35 text-[10px] font-bold text-amber-200 whitespace-nowrap">
-                      {t(language, 'viewRankTiers')}
-                    </span>
-                  </button>
-                ) : (
-                  <div
-                    title={`${rank.label} (${rank.points} RP)`}
-                    aria-label={rank.label}
-                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-black/60 border border-amber-300/40 flex items-center justify-center shadow-inner"
-                  >
-                    <RankShieldIcon tier={rank.tier} className="w-10 h-10 sm:w-11 sm:h-11 drop-shadow" />
-                  </div>
-                )}
+              {/* Dedicated Full-Width Mobile Player ID + Copy Strip (prevents wrapping on 320-430px) */}
+              <div className="sm:hidden flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-black/55 border border-white/15">
+                <div className="text-xs font-mono-tabular font-bold text-[#e2d6be] whitespace-nowrap">
+                  ID: <span className="text-amber-300">{formatPlayerId(profile.playerId)}</span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="profile-copy-id-mobile-btn"
+                  onClick={() => void handleCopyId()}
+                  aria-label={t(language, 'copyId')}
+                  className="min-h-[36px] px-2.5 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-[#f4f1ea] hover:text-amber-300 text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                >
+                  {copiedId ? <Check className="w-3.5 h-3.5 text-amber-300" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedId ? t(language, 'copied') : t(language, 'copyId')}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -567,6 +624,61 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           {activeTab === 'stats' && (
             <div className="space-y-4">
+              {/* Lifetime XP & Max Level 100 Progression */}
+              <div
+                data-testid="profile-lifetime-xp-card"
+                className="p-3.5 rounded-2xl neu-inset border border-amber-400/25 space-y-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-display text-sm font-black text-[#f8f5ee]">
+                      LV.{levelProgress.level}
+                    </span>
+                    {levelProgress.isMaxLevel && (
+                      <span
+                        data-testid="profile-max-level-pill"
+                        className="px-2 py-0.5 rounded-md bg-amber-400/20 border border-amber-300/60 text-[10px] font-black uppercase tracking-wider text-amber-200"
+                      >
+                        {t(language, 'maxLevelBadge')}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs font-mono-tabular font-bold text-amber-300">
+                    {t(language, 'lifetimeXpLabel')}: {levelProgress.lifetimeXp.toLocaleString()} XP
+                  </div>
+                </div>
+
+                {levelProgress.isMaxLevel ? (
+                  <div
+                    data-testid="profile-max-level-banner"
+                    className="px-3 py-2 rounded-xl bg-gradient-to-r from-amber-500/20 via-emerald-500/15 to-amber-500/20 border border-amber-300/55 text-[11px] font-black tracking-wide text-amber-200 text-center"
+                  >
+                    {t(language, 'maxLevelStatusBadge')}
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-mono-tabular text-[#d7c6a5]">
+                      <span>
+                        {levelProgress.xpIntoLevel.toLocaleString()} / {levelProgress.xpRequiredForNext.toLocaleString()} XP
+                      </span>
+                      <span className="text-amber-300 font-bold">
+                        LV.{levelProgress.level + 1}
+                      </span>
+                    </div>
+                    <div className="h-2 rounded-full bg-black/55 border border-white/10 overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-amber-400 to-yellow-300 transition-all duration-500"
+                        style={{ width: `${levelProgress.progressPct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-[#a69a87] leading-snug">
+                  {t(language, 'rankedOnlyXpHint')}
+                </p>
+              </div>
+
               {/* Overall 4-stat grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                 <div className="p-3 rounded-2xl neu-inset">
@@ -619,6 +731,149 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 })}
               </div>
 
+              {/* Exclusive Level Milestone Rewards (25, 50, 75, 100) */}
+              <div
+                data-testid="profile-level-rewards"
+                className="p-4 rounded-2xl neu-inset border border-white/10 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Award className="w-3.5 h-3.5" />
+                      <span>{t(language, 'levelRewardsTitle')}</span>
+                    </h3>
+                    <p className="text-[11px] text-[#a69a87] mt-0.5">
+                      {t(language, 'levelRewardsSubtitle')}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono-tabular font-bold text-amber-200">
+                    {LEVEL_MILESTONES.filter((m) => levelProgress.level >= m.level).length}/{LEVEL_MILESTONES.length}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {LEVEL_MILESTONES.map((m) => {
+                    const reached = levelProgress.level >= m.level;
+                    const avatarOwned = profile.ownedItems.includes(m.avatarId);
+                    const bgOwned = ownedBackgrounds.includes(m.backgroundId);
+                    const isClaimed = reached && (claimedMilestoneSet.has(m.level) || (avatarOwned && bgOwned));
+                    const statusLabel = isClaimed
+                      ? t(language, 'milestoneClaimed')
+                      : reached
+                        ? t(language, 'milestoneUnlocked')
+                        : t(language, 'milestoneLocked');
+                    const isAvatarEquipped = avatar === m.avatarId && !customAvatarUrl;
+                    const isBgEquipped = activeBackgroundId === m.backgroundId;
+
+                    return (
+                      <div
+                        key={m.level}
+                        data-testid={`level-milestone-card-${m.level}`}
+                        data-status={isClaimed ? 'claimed' : reached ? 'unlocked' : 'locked'}
+                        className={`rounded-xl border p-3 space-y-2.5 transition-colors ${
+                          reached
+                            ? 'bg-white/[0.04] border-amber-400/35'
+                            : 'bg-black/35 border-white/10 opacity-80'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="px-2 py-0.5 rounded text-[10px] font-mono-tabular font-black border"
+                              style={{
+                                backgroundColor: `${m.accentHex}20`,
+                                borderColor: `${m.accentHex}60`,
+                                color: m.accentHex,
+                              }}
+                            >
+                              LV.{m.level}
+                            </span>
+                            <span className="text-[10px] font-bold text-zinc-300">{m.rarity}</span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-wider border ${
+                              isClaimed
+                                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-200'
+                                : reached
+                                  ? 'bg-amber-400/20 border-amber-300/50 text-amber-200'
+                                  : 'bg-black/60 border-white/15 text-zinc-400'
+                            }`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-11 h-11 rounded-full overflow-hidden border border-white/20 shrink-0">
+                            <TierAvatarArtwork avatarId={m.avatarId} className="w-full h-full" />
+                          </div>
+                          <div className="relative flex-1 h-11 rounded-lg overflow-hidden border border-white/15 px-2.5 flex flex-col justify-center min-w-0">
+                            <ProfileBackgroundLayer
+                              backgroundId={m.backgroundId}
+                              variant="swatch"
+                              scrim
+                              className="absolute inset-0 rounded-lg"
+                            />
+                            <div className="relative z-10 text-[11px] font-black text-white truncate drop-shadow-sm">
+                              {m.avatarName}
+                            </div>
+                            <div className="relative z-10 text-[10px] font-semibold text-amber-200 truncate drop-shadow-sm">
+                              {isId ? m.backgroundNameId : m.backgroundNameEn}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-[10px] text-[#9b907e]">
+                          {m.cumulativeXpRequired.toLocaleString()} XP · {t(language, 'notSoldInShopNote')}
+                        </div>
+
+                        {reached && (
+                          <div className="flex items-center gap-1.5 pt-1 border-t border-white/8">
+                            {avatarOwned && (
+                              <button
+                                type="button"
+                                data-testid={`milestone-profile-equip-avatar-${m.level}`}
+                                disabled={isAvatarEquipped}
+                                onClick={() => {
+                                  audioEngine.playClick();
+                                  setAvatar(m.avatarId);
+                                  setCustomAvatarUrl('');
+                                  onQuickEquip?.(m.avatarId);
+                                }}
+                                className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 ${
+                                  isAvatarEquipped
+                                    ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 cursor-default'
+                                    : 'neu-btn-gold cursor-pointer'
+                                }`}
+                              >
+                                {isAvatarEquipped && <Check className="w-3 h-3" />}
+                                <span>{isAvatarEquipped ? t(language, 'equippedLabel') : t(language, 'equipAvatarBtn')}</span>
+                              </button>
+                            )}
+                            {bgOwned && onEquipBackground && (
+                              <button
+                                type="button"
+                                data-testid={`milestone-profile-equip-bg-${m.level}`}
+                                disabled={isBgEquipped || equippingBgId === m.backgroundId}
+                                onClick={() => void handleEquipBg(m.backgroundId)}
+                                className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 ${
+                                  isBgEquipped
+                                    ? 'bg-emerald-500/15 border border-emerald-400/35 text-emerald-300 cursor-default'
+                                    : 'neu-btn-blue cursor-pointer disabled:opacity-55'
+                                }`}
+                              >
+                                {isBgEquipped && <Check className="w-3 h-3" />}
+                                <span>{isBgEquipped ? t(language, 'equippedLabel') : t(language, 'equipBgBtn')}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
               {/* Completed Match History */}
               <div className="space-y-2 pt-2 border-t border-white/10">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#a69a87]">
@@ -661,13 +916,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         {activeTab === 'customize' && (
           <form onSubmit={handleSave} className="space-y-4">
             {/* Custom Photo Upload & Interactive Cropper */}
-            <div className="p-4 rounded-2xl neu-inset space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            <div className="p-3.5 sm:p-4 rounded-2xl neu-inset space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[#d7c6a5] flex items-center gap-1.5">
                   <Camera className="w-3.5 h-3.5 text-amber-400" />
                   <span>{t(language, 'customPhotoTitle')}</span>
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -809,7 +1064,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 {isId ? 'Pilih Avatar Dimiliki' : 'Select Owned Avatar'}
               </span>
               <div className="flex flex-wrap gap-2.5">
-                {ownedAvatars.map((item) => (
+                {ownedAvatarOptions.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -824,7 +1079,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                         : 'border-transparent opacity-75 hover:opacity-100'
                     }`}
                   >
-                    {isTierAvatarId(item.id) ? (
+                    {isSpecialSvgAvatarId(item.id) ? (
                       <TierAvatarArtwork
                         avatarId={item.id}
                         className="w-12 h-12 rounded-full overflow-hidden"
@@ -908,6 +1163,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   const isOwned = ownedBackgrounds.includes(bg.id);
                   const isEquipped = activeBackgroundId === bg.id;
                   const isPreviewing = previewBackgroundId === bg.id;
+                  const lockRequirementLabel = bg.requiredLevel
+                    ? `LV.${bg.requiredLevel}`
+                    : bg.unlockTier || '';
 
                   return (
                     <div
@@ -952,7 +1210,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           ) : (
                             <span className="px-2 py-0.5 rounded bg-black/60 border border-white/15 text-zinc-300 text-[10px] font-semibold inline-flex items-center gap-1">
                               <Lock className="w-2.5 h-2.5" />
-                              <span>{bg.unlockTier}</span>
+                              <span>{lockRequirementLabel}</span>
                             </span>
                           )}
                         </div>
@@ -1008,7 +1266,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           <span className="flex-1 py-1.5 px-2.5 rounded-lg bg-black/35 border border-white/10 text-zinc-400 text-[11px] font-semibold flex items-center justify-center gap-1">
                             <Lock className="w-3 h-3" />
                             <span>
-                              {t(language, 'bgLockedTier')} {bg.unlockTier}
+                              {bg.requiredLevel
+                                ? lockRequirementLabel
+                                : `${t(language, 'bgLockedTier')} ${lockRequirementLabel}`}
                             </span>
                           </span>
                         )}
@@ -1026,7 +1286,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               type="submit"
               disabled={saving}
               data-testid="save-profile-btn"
-              className="px-5 py-2.5 rounded-xl neu-btn-gold text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              className="w-full sm:w-auto px-5 py-2.5 min-h-[42px] rounded-xl neu-btn-gold text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
             >
               <Check className="w-4 h-4" />
               <span>{saving ? t(language, 'saving') : t(language, 'saveChanges')}</span>

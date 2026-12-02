@@ -5,8 +5,9 @@ export const STARTER_BACKGROUND_ID: ProfileBackgroundId = 'bg_starter';
 
 export interface ProfileBackgroundDef {
   id: ProfileBackgroundId;
-  tierLabel: 'Starter' | RankTier;
+  tierLabel: 'Starter' | RankTier | 'Level 25' | 'Level 50' | 'Level 75' | 'Level 100';
   unlockTier: RankTier | null;
+  requiredLevel?: number;
   minRankPoints: number;
   nameEn: string;
   nameId: string;
@@ -116,6 +117,66 @@ export const PROFILE_BACKGROUNDS: readonly ProfileBackgroundDef[] = [
     effectLabelId: 'Efek Paling Mewah',
     accentHex: '#fde047',
     cssClass: 'zenn-bg-grandmaster',
+  },
+  {
+    id: 'bg_level_25',
+    tierLabel: 'Level 25',
+    unlockTier: null,
+    requiredLevel: 25,
+    minRankPoints: 0,
+    nameEn: 'Emerald Ascension',
+    nameId: 'Emerald Ascension',
+    subtitleEn: 'Exclusive Level 25 milestone emerald foil backdrop. Cannot be purchased in Shop.',
+    subtitleId: 'Latar foil zamrud eksklusif Milestone Level 25. Tidak dijual di Shop.',
+    effectLabelEn: 'Elite Limited',
+    effectLabelId: 'Elite Limited',
+    accentHex: '#10b981',
+    cssClass: 'zenn-bg-level-25',
+  },
+  {
+    id: 'bg_level_50',
+    tierLabel: 'Level 50',
+    unlockTier: null,
+    requiredLevel: 50,
+    minRankPoints: 0,
+    nameEn: 'Gilded Dynasty',
+    nameId: 'Gilded Dynasty',
+    subtitleEn: 'Exclusive Level 50 milestone gilded royal crimson & gold backdrop. Cannot be purchased in Shop.',
+    subtitleId: 'Latar dinasti emas eksklusif Milestone Level 50. Tidak dijual di Shop.',
+    effectLabelEn: 'Mythic Limited',
+    effectLabelId: 'Mythic Limited',
+    accentHex: '#f59e0b',
+    cssClass: 'zenn-bg-level-50',
+  },
+  {
+    id: 'bg_level_75',
+    tierLabel: 'Level 75',
+    unlockTier: null,
+    requiredLevel: 75,
+    minRankPoints: 0,
+    nameEn: 'Celestial Throne',
+    nameId: 'Celestial Throne',
+    subtitleEn: 'Exclusive Level 75 milestone celestial indigo & starlight prism backdrop. Cannot be purchased in Shop.',
+    subtitleId: 'Latar tahta selestial eksklusif Milestone Level 75. Tidak dijual di Shop.',
+    effectLabelEn: 'Legendary Limited',
+    effectLabelId: 'Legendary Limited',
+    accentHex: '#38bdf8',
+    cssClass: 'zenn-bg-level-75',
+  },
+  {
+    id: 'bg_level_100',
+    tierLabel: 'Level 100',
+    unlockTier: null,
+    requiredLevel: 100,
+    minRankPoints: 0,
+    nameEn: 'Imperial Zenith',
+    nameId: 'Imperial Zenith',
+    subtitleEn: 'Max Account Level 100 prestige aura with subtle golden zenith glow. Cannot be purchased in Shop.',
+    subtitleId: 'Aura prestise Level Maksimal 100 dengan kilau emas Imperial Zenith. Tidak dijual di Shop.',
+    effectLabelEn: 'Ultra Limited',
+    effectLabelId: 'Ultra Limited',
+    accentHex: '#fde047',
+    cssClass: 'zenn-bg-level-100',
   },
 ] as const;
 

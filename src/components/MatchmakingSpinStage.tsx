@@ -82,6 +82,16 @@ export const MatchmakingSpinStage: React.FC<MatchmakingSpinStageProps> = ({
   const isId = language === 'id';
   const [reelIndex, setReelIndex] = useState(0);
   const [locked, setLocked] = useState(false);
+  const [isNarrowScreen, setIsNarrowScreen] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth < 380,
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onResize = () => setIsNarrowScreen(window.innerWidth < 380);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const lockItems = useMemo(() => {
     if (!opponent) return [];
@@ -143,7 +153,7 @@ export const MatchmakingSpinStage: React.FC<MatchmakingSpinStageProps> = ({
   }, [phase, lockItems]);
 
   const activeItems = phase === 'locking' && lockItems.length > 0 ? lockItems : searchLoopItems;
-  const tilePx = compactModal ? 96 : 124;
+  const tilePx = compactModal ? (isNarrowScreen ? 74 : 96) : isNarrowScreen ? 92 : 124;
 
   const leftName = playerPartner
     ? `${player.username} & ${playerPartner.username}`
@@ -158,26 +168,26 @@ export const MatchmakingSpinStage: React.FC<MatchmakingSpinStageProps> = ({
       : subtitle || t(language, 'searchingOpponentShort');
 
   return (
-    <div
-      data-testid="matchmaking-spin-stage"
-      className={`relative flex flex-col justify-between select-none ${
-        compactModal ? 'min-h-[270px] py-2' : 'w-full max-w-2xl rounded-3xl liquid-metal-border glass-panel mafia-texture-surface px-6 sm:px-10 py-6 sm:py-8 shadow-2xl'
-      }`}
-    >
-      {/* Top Club / Arena Heading */}
-      <div className="text-center space-y-0.5">
-        <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-400">
-          {variant === '9ball' ? '9 BALL' : '8 BALL'} TOURNAMENT
+      <div
+        data-testid="matchmaking-spin-stage"
+        className={`relative flex flex-col justify-between select-none ${
+          compactModal ? 'min-h-[250px] py-2' : 'w-full max-w-2xl rounded-3xl liquid-metal-border glass-panel mafia-texture-surface px-4 sm:px-10 py-5 sm:py-8 shadow-2xl'
+        }`}
+      >
+        {/* Top Club / Arena Heading */}
+        <div className="text-center space-y-0.5">
+          <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-amber-400">
+            {variant === '9ball' ? '9 BALL' : '8 BALL'} TOURNAMENT
+          </div>
+          <h3 className="font-display text-lg sm:text-2xl font-black tracking-wide text-[#f4f1ea]">
+            {title}
+          </h3>
         </div>
-        <h3 className="font-display text-lg sm:text-2xl font-black tracking-wide text-[#f4f1ea]">
-          {title}
-        </h3>
-      </div>
 
-      {/* Center VS Roulette Confrontation Stage */}
-      <div className="my-5 sm:my-6 flex items-center justify-center gap-3.5 sm:gap-8">
-        {/* Left Player Card */}
-        <div className="flex flex-col items-center gap-2.5">
+        {/* Center VS Roulette Confrontation Stage */}
+        <div className="my-4 sm:my-6 flex items-center justify-center gap-2 sm:gap-8">
+          {/* Left Player Card */}
+          <div className="flex flex-col items-center gap-2 sm:gap-2.5 min-w-0 flex-1 max-w-[144px] sm:max-w-[172px]">
           <div className="relative">
             <div
               className="rounded-2xl overflow-hidden border-[2.5px] border-zinc-400/50 bg-[#0d0f14] shadow-[0_14px_30px_rgba(0,0,0,0.75)]"
@@ -202,7 +212,7 @@ export const MatchmakingSpinStage: React.FC<MatchmakingSpinStageProps> = ({
             </div>
           </div>
 
-          <div className="px-3 py-1 rounded-lg bg-black/55 border border-white/10 max-w-[144px] sm:max-w-[172px] min-w-[104px]">
+          <div className="px-2.5 sm:px-3 py-1 rounded-lg bg-black/55 border border-white/10 w-full max-w-[120px] sm:max-w-[172px]">
             <div className="text-xs sm:text-sm font-extrabold text-[#f4f1ea] truncate text-center">
               {leftName}
             </div>
@@ -210,22 +220,22 @@ export const MatchmakingSpinStage: React.FC<MatchmakingSpinStageProps> = ({
         </div>
 
         {/* Center VS + Pot Medallion */}
-        <div className="flex flex-col items-center justify-center gap-2 shrink-0">
+        <div className="flex flex-col items-center justify-center gap-1.5 sm:gap-2 shrink-0">
           <div
-            className="font-display text-3xl sm:text-5xl font-black italic tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-400 to-amber-700 drop-shadow-[0_4px_14px_rgba(245,158,11,0.35)]"
+            className="font-display text-2xl sm:text-5xl font-black italic tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-amber-100 via-amber-400 to-amber-700 drop-shadow-[0_4px_14px_rgba(245,158,11,0.35)]"
           >
             VS
           </div>
-          <div className="px-3 py-1.5 rounded-xl bg-[#0b0d12] border border-amber-400/35 shadow-inner flex items-center gap-1.5">
-            <Coins className="w-4 h-4 text-amber-400 shrink-0" />
-            <span className="font-mono-tabular text-xs font-black text-amber-200">
+          <div className="px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-[#0b0d12] border border-amber-400/35 shadow-inner flex items-center gap-1.5">
+            <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-400 shrink-0" />
+            <span className="font-mono-tabular text-[11px] sm:text-xs font-black text-amber-200">
               {potAmount > 0 ? potAmount.toLocaleString() : variant === '9ball' ? '9B' : '8B'}
             </span>
           </div>
         </div>
 
         {/* Right Spinning Challenger Slot Reel */}
-        <div className="flex flex-col items-center gap-2.5">
+        <div className="flex flex-col items-center gap-2 sm:gap-2.5 min-w-0 flex-1 max-w-[144px] sm:max-w-[172px]">
           <div className="relative">
             <div
               data-testid="spin-reel-window"
@@ -275,7 +285,7 @@ export const MatchmakingSpinStage: React.FC<MatchmakingSpinStageProps> = ({
             )}
           </div>
 
-          <div className="px-3 py-1 rounded-lg bg-black/55 border border-white/10 max-w-[144px] sm:max-w-[172px] min-w-[110px]">
+          <div className="px-2.5 sm:px-3 py-1 rounded-lg bg-black/55 border border-white/10 w-full max-w-[120px] sm:max-w-[172px]">
             <div
               className={`text-xs sm:text-sm font-extrabold truncate text-center ${
                 locked ? 'text-amber-300' : 'text-zinc-300'

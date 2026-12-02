@@ -132,14 +132,17 @@ export function extractShotInputFromRefereeAction(
   if (!Number.isFinite(angle) || !Number.isFinite(power) || power <= 0) {
     return null;
   }
-  const spinXRaw = Number(nested.spinX ?? 0);
-  const spinYRaw = Number(nested.spinY ?? 0);
+  const spinXRaw = Number(nested.spinX ?? nested.spin_x ?? 0);
+  const spinYRaw = Number(nested.spinY ?? nested.spin_y ?? 0);
+  const rawPosObj =
+    nested.cueBallPos ??
+    nested.cue_ball_pos ??
+    lastAction.cueBallPos ??
+    lastAction.cue_ball_pos;
   const rawPos =
-    nested.cueBallPos && typeof nested.cueBallPos === 'object'
-      ? (nested.cueBallPos as Record<string, unknown>)
-      : lastAction.cueBallPos && typeof lastAction.cueBallPos === 'object'
-        ? (lastAction.cueBallPos as Record<string, unknown>)
-        : null;
+    rawPosObj && typeof rawPosObj === 'object'
+      ? (rawPosObj as Record<string, unknown>)
+      : null;
   const px = rawPos ? Number(rawPos.x) : NaN;
   const py = rawPos ? Number(rawPos.y) : NaN;
   return {
@@ -278,6 +281,7 @@ export function isTransientRefereeError(code: string, message: string = ''): boo
     combined.includes('network') ||
     combined.includes('failed to fetch') ||
     combined.includes('fetcherror') ||
+    combined.includes('abort') ||
     combined.includes('timed out') ||
     combined.includes('timeout') ||
     combined.includes('502') ||
@@ -327,10 +331,15 @@ export function formatRankedRefereeErrorMessage(
       ? 'Pertandingan belum terverifikasi oleh server ranked-referee sehingga RP tidak berubah.'
       : 'Match was not server-verified by ranked-referee, so RP did not change.';
   }
+  if (upper.includes('TIMEOUT') || upper.includes('TIMED OUT') || upper.includes('ABORT')) {
+    return lang === 'id'
+      ? 'Server ranked-referee tidak merespons tepat waktu. Tekan Retry Shot atau Resync.'
+      : 'Ranked referee timed out before confirming your shot. Tap Retry Shot or Resync.';
+  }
   if (isTransientRefereeError(code, rawError)) {
     return lang === 'id'
-      ? 'Koneksi ke server ranked-referee terganggu. Mengirim ulang aksi...'
-      : 'Connection to ranked-referee interrupted. Retrying safely...';
+      ? 'Koneksi ke server ranked-referee terganggu. Tekan Retry Shot atau Resync.'
+      : 'Connection to ranked-referee was interrupted. Tap Retry Shot or Resync.';
   }
   return (
     rawError ||

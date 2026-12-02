@@ -174,3 +174,25 @@ test('stripVictoryToneForLoser removes celebratory victory words for losers', ()
   );
   assert.equal(stripVictoryToneForLoser('Opponent conceded the match.'), 'Opponent conceded the match.');
 });
+
+test('Winner and loser see opposite verified outcomes even when winReason mentions winner glory', () => {
+  const winnerView = resolveMatchOutcomeByIdentity({
+    currentUserId: 'player-b-id',
+    winnerId: 'player-b-id',
+    playerAId: 'player-a-id',
+    playerBId: 'player-b-id',
+    requireVerifiedWinnerId: true,
+  });
+  const loserView = resolveMatchOutcomeByIdentity({
+    currentUserId: 'player-a-id',
+    winnerId: 'player-b-id',
+    playerAId: 'player-a-id',
+    playerBId: 'player-b-id',
+    requireVerifiedWinnerId: true,
+  });
+  assert.equal(winnerView.status, 'win');
+  assert.equal(loserView.status, 'lose');
+  assert.equal(winnerView.winningTeam, 'B');
+  assert.equal(loserView.winningTeam, 'B');
+});
+

@@ -179,7 +179,7 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-2.5 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -188,7 +188,7 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
         className="w-full max-w-5xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Top Modal Header */}
-        <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-4 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 py-3.5 sm:py-4 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl neu-surface flex items-center justify-center shrink-0">
               <RankShieldIcon tier={current.tier} className="w-5 h-5" />
@@ -253,7 +253,7 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                       audioEngine.playClick();
                       setActiveTab(tab.id);
                     }}
-                    className={`px-2.5 sm:px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center md:justify-start gap-2 transition-all cursor-pointer whitespace-nowrap ${
+                    className={`px-1.5 sm:px-3.5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center md:justify-start gap-1.5 sm:gap-2 transition-all cursor-pointer whitespace-nowrap ${
                       selected
                         ? 'bg-gradient-to-r from-amber-400/20 to-amber-500/5 border border-amber-300/45 text-amber-200 shadow-[inset_0_1px_0_rgba(254,240,138,0.2)]'
                         : 'bg-white/[0.03] hover:bg-white/[0.07] border border-white/8 text-zinc-300'
@@ -305,14 +305,14 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
           </nav>
 
           {/* Single Scrollable Content Pane */}
-          <div className="zenn-modal-body px-4 sm:px-6 py-4 sm:py-5 space-y-5">
+          <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-5 space-y-5">
             {activeTab === 'overview' && (
               <div className="space-y-5">
                 {/* Focal Hero Rank Stage + Competitive Summary */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
                   {/* Left Hero Crest Panel */}
                   <div
-                    className="lg:col-span-7 rounded-2xl border border-white/12 p-5 sm:p-6 flex flex-col justify-between gap-5 relative overflow-hidden"
+                    className="lg:col-span-7 rounded-2xl border border-white/12 p-3.5 sm:p-6 flex flex-col justify-between gap-4 sm:gap-5 relative overflow-hidden"
                     style={{
                       background: `radial-gradient(110% 85% at 50% 0%, ${vis.primary}26 0%, transparent 65%), linear-gradient(165deg, rgba(24,27,36,0.96) 0%, rgba(11,13,18,0.99) 100%)`,
                     }}
@@ -729,7 +729,7 @@ export const RankTiersModal: React.FC<RankTiersModalProps> = ({
                       <section
                         key={group.tier}
                         aria-label={group.tier}
-                        className={`p-4 sm:p-5 transition-colors ${
+                        className={`p-3.5 sm:p-5 transition-colors ${
                           isCurrentTier ? 'bg-amber-400/[0.04]' : ''
                         }`}
                       >

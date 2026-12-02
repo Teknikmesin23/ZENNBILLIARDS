@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { AVATAR_ASSETS, SHOP_CATALOG } from '../game/constants.ts';
-import { isTierAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
+import { isSpecialSvgAvatarId, TierAvatarArtwork } from './TierAvatarArtwork.tsx';
 
 interface PlayerAvatarProps {
   avatarId: string;
@@ -100,7 +100,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   const [imgError, setImgError] = useState(false);
 
   const hasValidCustom = Boolean(customAvatarUrl && isValidCustomAvatarUrl(customAvatarUrl));
-  const useTierSvg = !hasValidCustom && isTierAvatarId(avatarId);
+  const useTierSvg = !hasValidCustom && isSpecialSvgAvatarId(avatarId);
   const src = hasValidCustom ? customAvatarUrl : AVATAR_ASSETS[avatarId] || AVATAR_ASSETS.avatar_ace;
 
   useEffect(() => {

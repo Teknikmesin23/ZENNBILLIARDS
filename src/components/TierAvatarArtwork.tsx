@@ -9,10 +9,26 @@ export const TIER_AVATAR_IDS = [
   'avatar_tier_grandmaster',
 ] as const;
 
+export const LEVEL_AVATAR_IDS = [
+  'avatar_level_25',
+  'avatar_level_50',
+  'avatar_level_75',
+  'avatar_level_100',
+] as const;
+
 export type TierAvatarId = (typeof TIER_AVATAR_IDS)[number];
+export type LevelAvatarId = (typeof LEVEL_AVATAR_IDS)[number];
 
 export function isTierAvatarId(id?: string): id is TierAvatarId {
   return Boolean(id && (TIER_AVATAR_IDS as readonly string[]).includes(id));
+}
+
+export function isLevelAvatarId(id?: string): id is LevelAvatarId {
+  return Boolean(id && (LEVEL_AVATAR_IDS as readonly string[]).includes(id));
+}
+
+export function isSpecialSvgAvatarId(id?: string): boolean {
+  return isTierAvatarId(id) || isLevelAvatarId(id);
 }
 
 interface TierAvatarArtworkProps {
@@ -27,6 +43,144 @@ export const TierAvatarArtwork: React.FC<TierAvatarArtworkProps> = ({
   const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, '');
 
   switch (avatarId) {
+    case 'avatar_level_25':
+      return (
+        <svg viewBox="0 0 120 120" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`bg-${uid}`} cx="50%" cy="24%" r="78%">
+              <stop offset="0%" stopColor="#065f46" />
+              <stop offset="56%" stopColor="#071d17" />
+              <stop offset="100%" stopColor="#040807" />
+            </radialGradient>
+            <linearGradient id={`eme-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#a7f3d0" />
+              <stop offset="48%" stopColor="#10b981" />
+              <stop offset="100%" stopColor="#047857" />
+            </linearGradient>
+          </defs>
+          <rect width="120" height="120" fill={`url(#bg-${uid})`} />
+          <polygon points="60,8 104,34 104,86 60,112 16,86 16,34" fill="none" stroke="#34d399" strokeOpacity="0.34" strokeWidth="1.4" />
+          {/* Emerald Vanguard Coat */}
+          <path d="M16 118 C21 84, 40 76, 60 76 C80 76, 99 84, 104 118 Z" fill="#071511" stroke={`url(#eme-${uid})`} strokeWidth="1.5" />
+          <path d="M46 77 L60 106 L74 77 Z" fill="#030b09" />
+          <polygon points="56.5,80 63.5,80 61.5,105 58.5,105" fill={`url(#eme-${uid})`} />
+          {/* Head + Sleek Emerald Shades + Fedora */}
+          <ellipse cx="60" cy="54" rx="15" ry="17" fill="#0c261f" stroke="#6ee7b7" strokeOpacity="0.55" strokeWidth="1.3" />
+          <polygon points="45,49 75,49 72,54 48,54" fill="#040b09" stroke="#34d399" strokeWidth="1.1" />
+          <path d="M33 43 Q60 33 87 43 Q60 47 33 43 Z" fill="#05130f" stroke={`url(#eme-${uid})`} strokeWidth="1.3" />
+          <path d="M42 41 L48 23 Q60 19 72 23 L78 41 Z" fill="#091f19" stroke={`url(#eme-${uid})`} strokeWidth="1.4" />
+          <rect x="43" y="36" width="34" height="3.5" rx="1.5" fill={`url(#eme-${uid})`} />
+          {/* Faceted Emerald Emblem */}
+          <polygon points="89,75 99,85 89,99 79,85" fill={`url(#eme-${uid})`} stroke="#ecfdf5" strokeWidth="1.2" />
+          <text x="89" y="90" textAnchor="middle" fill="#022c22" fontSize="8" fontWeight="900">25</text>
+        </svg>
+      );
+
+    case 'avatar_level_50':
+      return (
+        <svg viewBox="0 0 120 120" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`bg-${uid}`} cx="50%" cy="22%" r="78%">
+              <stop offset="0%" stopColor="#92400e" />
+              <stop offset="52%" stopColor="#260c10" />
+              <stop offset="100%" stopColor="#080406" />
+            </radialGradient>
+            <linearGradient id={`sov-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#fef9c3" />
+              <stop offset="45%" stopColor="#f59e0b" />
+              <stop offset="100%" stopColor="#b91c1c" />
+            </linearGradient>
+          </defs>
+          <rect width="120" height="120" fill={`url(#bg-${uid})`} />
+          <circle cx="60" cy="56" r="48" fill="none" stroke="#fbbf24" strokeOpacity="0.4" strokeWidth="1.6" />
+          <circle cx="60" cy="56" r="41" fill="none" stroke="#f87171" strokeOpacity="0.28" strokeWidth="1" strokeDasharray="5 4" />
+          {/* Royal Sovereign Suit */}
+          <path d="M14 118 C20 82, 39 74, 60 74 C81 74, 100 82, 106 118 Z" fill="#1b0a0d" stroke={`url(#sov-${uid})`} strokeWidth="1.8" />
+          <path d="M45 75 L60 107 L75 75 Z" fill="#0d0507" />
+          <polygon points="56,78 64,78 62,107 58,107" fill="#fbbf24" stroke="#7f1d1d" strokeWidth="0.6" />
+          {/* Head & Gold Crowned Fedora */}
+          <ellipse cx="60" cy="53" rx="15" ry="17" fill="#2c1215" stroke="#fcd34d" strokeOpacity="0.68" strokeWidth="1.3" />
+          <polygon points="44,48 76,48 72,54 48,54" fill="#090405" stroke="#fbbf24" strokeWidth="1.2" />
+          <path d="M39 40 L44 22 L53 31 L60 17 L67 31 L76 22 L81 40 Z" fill={`url(#sov-${uid})`} stroke="#fef3c7" strokeWidth="1.2" />
+          {/* Royal Sovereign 9-Ball Seal */}
+          <circle cx="89" cy="87" r="12" fill="#450a0a" stroke="#fbbf24" strokeWidth="1.8" />
+          <text x="89" y="90.5" textAnchor="middle" fill="#fef08a" fontSize="9.5" fontWeight="900">50</text>
+        </svg>
+      );
+
+    case 'avatar_level_75':
+      return (
+        <svg viewBox="0 0 120 120" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`bg-${uid}`} cx="50%" cy="22%" r="78%">
+              <stop offset="0%" stopColor="#1e40af" />
+              <stop offset="52%" stopColor="#0a122e" />
+              <stop offset="100%" stopColor="#040712" />
+            </radialGradient>
+            <linearGradient id={`cel-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="40%" stopColor="#38bdf8" />
+              <stop offset="100%" stopColor="#6366f1" />
+            </linearGradient>
+          </defs>
+          <rect width="120" height="120" fill={`url(#bg-${uid})`} />
+          {/* Celestial Starlight Halo */}
+          <circle cx="60" cy="56" r="49" fill="none" stroke={`url(#cel-${uid})`} strokeOpacity="0.55" strokeWidth="1.8" />
+          <polygon points="60,10 102,34 102,80 60,104 18,80 18,34" fill="none" stroke="#7dd3fc" strokeOpacity="0.28" strokeWidth="1.1" />
+          <line x1="20" y1="22" x2="100" y2="94" stroke="#7dd3fc" strokeOpacity="0.34" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="100" y1="22" x2="20" y2="94" stroke="#7dd3fc" strokeOpacity="0.34" strokeWidth="2.2" strokeLinecap="round" />
+          {/* Monarch Coat */}
+          <path d="M13 118 C19 82, 39 74, 60 74 C81 74, 101 82, 107 118 Z" fill="#09112b" stroke={`url(#cel-${uid})`} strokeWidth="1.8" />
+          <path d="M45 75 L60 108 L75 75 Z" fill="#040917" />
+          <polygon points="56,78 64,78 61.5,108 58.5,108" fill={`url(#cel-${uid})`} />
+          {/* Head + Celestial Visor + Starlight Crown */}
+          <ellipse cx="60" cy="54" rx="15" ry="17" fill="#0f1d45" stroke="#bae6fd" strokeOpacity="0.72" strokeWidth="1.4" />
+          <polygon points="44,49 76,49 72,55 48,55" fill="#020612" stroke="#38bdf8" strokeWidth="1.3" />
+          <path d="M36 40 L43 20 L52 30 L60 14 L68 30 L77 20 L84 40 Z" fill={`url(#cel-${uid})`} stroke="#f0f9ff" strokeWidth="1.2" />
+          <circle cx="60" cy="25" r="2.6" fill="#fde047" />
+          {/* Celestial 75 Crest */}
+          <polygon points="89,73 101,85 89,99 77,85" fill={`url(#cel-${uid})`} stroke="#ffffff" strokeWidth="1.4" />
+          <text x="89" y="89" textAnchor="middle" fill="#082f49" fontSize="8.5" fontWeight="900">75</text>
+        </svg>
+      );
+
+    case 'avatar_level_100':
+      return (
+        <svg viewBox="0 0 120 120" className={className} aria-hidden="true">
+          <defs>
+            <radialGradient id={`bg-${uid}`} cx="50%" cy="22%" r="78%">
+              <stop offset="0%" stopColor="#ca8a04" />
+              <stop offset="42%" stopColor="#1b281c" />
+              <stop offset="100%" stopColor="#050607" />
+            </radialGradient>
+            <linearGradient id={`zen-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#ffffff" />
+              <stop offset="30%" stopColor="#fde047" />
+              <stop offset="65%" stopColor="#10b981" />
+              <stop offset="100%" stopColor="#f59e0b" />
+            </linearGradient>
+          </defs>
+          <rect width="120" height="120" fill={`url(#bg-${uid})`} />
+          {/* Eternal Zenith Double Orbital Sunburst */}
+          <circle cx="60" cy="56" r="51" fill="none" stroke={`url(#zen-${uid})`} strokeWidth="2.4" />
+          <circle cx="60" cy="56" r="44" fill="none" stroke="#fef08a" strokeOpacity="0.52" strokeWidth="1.2" strokeDasharray="3 3" />
+          <line x1="18" y1="20" x2="102" y2="96" stroke="#fde047" strokeOpacity="0.55" strokeWidth="3" strokeLinecap="round" />
+          <line x1="102" y1="20" x2="18" y2="96" stroke="#34d399" strokeOpacity="0.48" strokeWidth="3" strokeLinecap="round" />
+          {/* Zenn Eternal Don Tuxedo */}
+          <path d="M11 118 C17 80, 38 72, 60 72 C82 72, 103 80, 109 118 Z" fill="#0d0f12" stroke={`url(#zen-${uid})`} strokeWidth="2.1" />
+          <path d="M44 73 L60 109 L76 73 Z" fill="#06090b" />
+          <polygon points="56,77 64,77 62,108 58,108" fill={`url(#zen-${uid})`} />
+          {/* Eternal Don Portrait & Zenith Crown */}
+          <ellipse cx="60" cy="54" rx="15" ry="17" fill="#17191f" stroke="#fde047" strokeOpacity="0.85" strokeWidth="1.5" />
+          <polygon points="44,49 76,49 72,55 48,55" fill="#050608" stroke="#fde047" strokeWidth="1.5" />
+          <path d="M33 39 L40 17 L50 29 L60 11 L70 29 L80 17 L87 39 Z" fill={`url(#zen-${uid})`} stroke="#ffffff" strokeWidth="1.3" />
+          <circle cx="60" cy="24" r="3" fill="#10b981" stroke="#fef9c3" strokeWidth="1" />
+          {/* Lv 100 Eternal Zenith Seal */}
+          <circle cx="89" cy="87" r="13" fill="#090a0d" stroke={`url(#zen-${uid})`} strokeWidth="2.2" />
+          <text x="89" y="90.5" textAnchor="middle" fill="#fef08a" fontSize="8" fontWeight="900">100</text>
+        </svg>
+      );
+
     case 'avatar_tier_silver':
       return (
         <svg viewBox="0 0 120 120" className={className} aria-hidden="true">

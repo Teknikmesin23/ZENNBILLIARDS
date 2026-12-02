@@ -436,19 +436,19 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   const previewRarityBadge = previewItem ? getRarityBadgeInfo(previewItem.rarity, language) : null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t(language, 'armoryStudio')}
         className="w-full max-w-4xl zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
-        <div className="flex items-center justify-between px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
-          <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-            <h2 className="font-display text-lg sm:text-xl font-black text-zinc-50 truncate">
+        <div className="flex items-center justify-between gap-2 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
+          <div className="flex items-center gap-2.5 sm:gap-4 min-w-0">
+            <h2 className="font-display text-base sm:text-xl font-black text-zinc-50 truncate">
               {t(language, 'armoryStudio')}
             </h2>
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-950/45 border border-amber-400/35 text-xs font-mono-tabular font-bold text-amber-200 shrink-0">
+            <div className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-xl bg-amber-950/45 border border-amber-400/35 text-xs font-mono-tabular font-bold text-amber-200 shrink-0">
               <Coins className="w-3.5 h-3.5 text-amber-400" />
               <span>{profile.coins.toLocaleString()}</span>
             </div>
@@ -464,8 +464,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         </div>
 
         {/* Category Tabs */}
-        <div className="px-5 sm:px-6 pt-3.5 shrink-0">
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 zenn-segmented-track">
+        <div className="px-3.5 sm:px-6 pt-3 shrink-0">
+          <div className="grid grid-cols-2 min-[340px]:grid-cols-3 sm:grid-cols-6 gap-1.5 zenn-segmented-track">
             {categories.map((cat) => (
               <button
                 key={cat.id}
@@ -503,12 +503,12 @@ export const ShopModal: React.FC<ShopModalProps> = ({
 
         <div
           ref={scrollBodyRef}
-          className="zenn-modal-body px-5 sm:px-6 py-4 flex flex-col gap-4 md:overflow-hidden"
+          className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 flex flex-col gap-3.5 sm:gap-4 md:overflow-hidden"
         >
           {/* Interactive Showcase (pinned above scrollable grid on md+ desktop, scrolls cleanly on mobile) */}
           {previewItem && (category === 'cue' || category === 'table' || category === 'venue') && (
-            <div className="shrink-0 bg-[#161820] border border-white/10 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-              <div className="md:col-span-6 flex flex-col items-center justify-center bg-[#0c0e13] border border-white/8 rounded-xl p-3.5 min-h-[146px]">
+            <div className="shrink-0 bg-[#161820] border border-white/10 rounded-2xl p-3 sm:p-4 grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 items-center">
+              <div className="md:col-span-6 flex flex-col items-center justify-center bg-[#0c0e13] border border-white/8 rounded-xl p-3 min-h-[116px] sm:min-h-[146px]">
                 {category === 'cue' ? (
                   <div className="w-full space-y-2.5">
                     <div className="flex items-center justify-between text-[11px]">
@@ -644,7 +644,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                   </div>
                 )}
 
-                <div className="pt-1 flex items-center justify-between gap-3">
+                <div className="pt-1 flex flex-wrap items-center justify-between gap-2.5">
                   <span className="text-[11px] font-mono-tabular text-zinc-400">
                     {previewLockedByRank
                       ? `${t(language, 'unlockAtTier')} ${previewItem.unlockTier}`
@@ -675,7 +675,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       (!previewOwned && !previewCanAfford)
                     }
                     onClick={() => void handleBuyOrEquip(previewItem)}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                       previewEquipped
                         ? 'bg-zinc-800 border border-white/15 text-amber-300 cursor-default'
                         : previewOwned
@@ -812,7 +812,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between pt-2 border-t border-white/8">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/8">
                     <span
                       className={`text-xs font-mono-tabular font-bold flex items-center gap-1 ${
                         owned ? 'text-emerald-300' : 'text-amber-300'

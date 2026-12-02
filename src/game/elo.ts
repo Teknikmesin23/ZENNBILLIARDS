@@ -1,3 +1,9 @@
+import {
+  calculateRankedMatchXp,
+  getCumulativeXpForLevel,
+  getLevelFromLifetimeXp,
+  getXpNeededForNextLevel,
+} from './level.ts';
 import { getRankFromPoints } from './rank.ts';
 import type { MatchFormat, RankTier } from './types.ts';
 
@@ -13,21 +19,23 @@ export function calculateEloDelta(
 }
 
 export function xpRequiredForLevel(level: number): number {
-  return 100 + (level - 1) * 75;
+  return getXpNeededForNextLevel(level);
 }
 
 export function applyXpProgress(
   currentLevel: number,
   currentXp: number,
   earnedXp: number,
-): { level: number; xp: number } {
-  let level = currentLevel;
-  let xp = currentXp + earnedXp;
-  while (xp >= xpRequiredForLevel(level) && level < 500) {
-    xp -= xpRequiredForLevel(level);
-    level += 1;
-  }
-  return { level, xp };
+): { level: number; xp: number; lifetimeXp: number } {
+  const currentLifetime =
+    getCumulativeXpForLevel(currentLevel) + Math.max(0, Math.floor(currentXp || 0));
+  const nextLifetime = currentLifetime + Math.max(0, Math.floor(earnedXp || 0));
+  const nextLevel = getLevelFromLifetimeXp(nextLifetime);
+  return {
+    level: nextLevel,
+    xp: nextLifetime,
+    lifetimeXp: nextLifetime,
+  };
 }
 
 export interface CalibratedCoinRewardInput {
@@ -39,6 +47,7 @@ export interface CalibratedCoinRewardInput {
   rankPoints?: number;
   matchFormat?: MatchFormat;
   aborted?: boolean;
+  serverVerified?: boolean;
 }
 
 export interface CalibratedMatchBreakdown {
@@ -61,8 +70,8 @@ const RANKED_TIER_COIN_BONUS: Record<RankTier, number> = {
  * Calibrated match coin breakdown separating base match activity reward
  * from escrowed stake pot winnings:
  * - Aborted / 0-shot matches: 0 base coins
- * - Normal completed matches (Practice, Quick Match, Friend Match): 200–1,000 coins
- * - Ranked completed matches: 1,000–2,900+ coins scaled by tier & shots
+ * - Normal completed matches (Practice, Quick Match, Friend Match): 200–1,000 coins & 0 XP
+ * - Ranked completed matches: 1,000–2,900+ coins scaled by tier & shots; XP ONLY when serverVerified=true
  * - Escrowed Bet Pot: 2x stake (1v1) or 4x stake (2v2) on victory, strictly additive
  */
 export function computeCalibratedMatchBreakdown({
@@ -74,6 +83,7 @@ export function computeCalibratedMatchBreakdown({
   rankPoints = 0,
   matchFormat = '1v1',
   aborted = false,
+  serverVerified = gameMode === 'online_ranked',
 }: CalibratedCoinRewardInput): CalibratedMatchBreakdown {
   const cleanEntry = Math.max(0, Math.floor(entryFee || 0));
   const safeShots = Math.max(0, Math.floor(shots || 0));
@@ -122,9 +132,13 @@ export function computeCalibratedMatchBreakdown({
     }
   }
 
-  const xpEarned = won
-    ? 80 + Math.min(75, safeShots * 5)
-    : 30 + Math.min(30, safeShots * 3);
+  const xpEarned = calculateRankedMatchXp({
+    won,
+    shots: safeShots,
+    gameMode,
+    serverVerified: Boolean(serverVerified),
+    aborted,
+  });
 
   return {
     baseCoinsEarned,
@@ -147,6 +161,7 @@ export function computeMatchRewards(
   rankPoints: number = 0,
   matchFormat: MatchFormat = '1v1',
   aborted: boolean = false,
+  serverVerified: boolean = gameMode === 'online_ranked',
 ): {
   coinsEarned: number;
   baseCoinsEarned: number;
@@ -162,6 +177,7 @@ export function computeMatchRewards(
     rankPoints,
     matchFormat,
     aborted,
+    serverVerified,
   });
   return {
     coinsEarned: breakdown.totalCoinsEarned,

@@ -227,7 +227,7 @@ export function Waitlist04({
   return (
     <div
       className={cn(
-        'waitlist-studio-theme relative flex h-[100dvh] w-full flex-col justify-between overflow-hidden bg-[#06070a] text-zinc-100',
+        'waitlist-studio-theme relative flex min-h-[100dvh] h-auto sm:h-[100dvh] w-full flex-col justify-between overflow-x-hidden overflow-y-auto bg-[#06070a] text-zinc-100',
         className,
       )}
     >
@@ -266,8 +266,8 @@ export function Waitlist04({
       </header>
 
       {/* Main Band: Single-Viewport Centered Frosted Glass Card */}
-      <main className='relative z-10 flex flex-1 min-h-0 flex-col items-center justify-center overflow-hidden px-3 py-1.5 sm:px-6 sm:py-2.5'>
-        <div className='liquid-metal-border auth-glass-panel relative z-10 mx-auto flex w-full max-w-md flex-col items-center rounded-2xl sm:rounded-3xl px-4 py-3 sm:px-6 sm:py-4.5 text-center'>
+      <main className='relative z-10 flex flex-1 min-h-0 flex-col items-center justify-center overflow-y-auto px-2.5 py-2 sm:px-6 sm:py-2.5'>
+        <div className='liquid-metal-border auth-glass-panel relative z-10 mx-auto my-auto flex w-full max-w-md flex-col items-center rounded-2xl sm:rounded-3xl px-3.5 py-3 sm:px-6 sm:py-4.5 text-center'>
           <h1 className='font-display text-lg sm:text-2xl font-black tracking-tight text-zinc-50 leading-tight'>
             {title}
           </h1>

@@ -1,4 +1,4 @@
-import { applyXpProgress, calculateEloDelta, computeMatchRewards } from './elo.ts';
+import { calculateEloDelta, computeMatchRewards } from './elo.ts';
 import { applyCompletedMatchToStats } from './rank.ts';
 import type { GameVariant, OnlineParticipantMeta, UserProfile } from './types.ts';
 
@@ -157,16 +157,13 @@ export function computeQuickMatchClientSettlement(
   const safeFee = Math.max(0, Math.min(profile.coins, Math.floor(entryFee)));
   const rew = computeMatchRewards(won, safeFee, Math.max(1, shots), 'quick_match', true, profile.rankPoints);
   const delta = calculateEloDelta(profile.rating, opponentRating, won);
-  const progress = applyXpProgress(profile.level, profile.xp, rew.xpEarned);
 
   // Settle cleanly from pre-match coins: deduct entry stake and award base match reward + pot winnings.
-  // Quick Match vs AI never changes Ranked RP or ranked stats.
+  // Quick Match vs AI never grants Account XP, changes Level, or modifies Ranked RP/stats.
   const nextCoins = Math.max(0, profile.coins - safeFee + rew.coinsEarned);
   const nextProfile: UserProfile = {
     ...profile,
     coins: nextCoins,
-    level: progress.level,
-    xp: progress.xp,
     rating: Math.max(400, profile.rating + delta),
     matches: profile.matches + 1,
     wins: profile.wins + (won ? 1 : 0),
@@ -182,7 +179,7 @@ export function computeQuickMatchClientSettlement(
 
   return {
     nextProfile,
-    xpEarned: rew.xpEarned,
+    xpEarned: 0,
     coinsEarned: rew.coinsEarned,
     baseCoinsEarned: rew.baseCoinsEarned,
     betPotWon: rew.betPotWon,

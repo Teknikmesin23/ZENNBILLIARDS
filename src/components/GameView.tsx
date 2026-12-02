@@ -72,7 +72,14 @@ import type {
   UserProfile,
   UserSettings,
 } from '../game/types.ts';
-import { applyXpProgress, calculateEloDelta, computeMatchRewards } from '../game/elo.ts';
+import { calculateEloDelta, computeMatchRewards } from '../game/elo.ts';
+import {
+  applyLevelMilestonesToProfile,
+  applyRankedXpProgress,
+  getLevelFromLifetimeXp,
+  MAX_ACCOUNT_LEVEL,
+  resolveLifetimeXpFromProfile,
+} from '../game/level.ts';
 import {
   applyCompletedMatchToStats,
   formatRankedRpReason,
@@ -162,6 +169,9 @@ interface GameViewProps {
     durationSec: number;
     sessionId?: string;
   }) => Promise<{
+    ok?: boolean;
+    alreadySettled?: boolean;
+    error?: string;
     xpEarned: number;
     coinsEarned: number;
     baseCoinsEarned?: number;
@@ -313,6 +323,18 @@ export const GameView: React.FC<GameViewProps> = ({
   );
   const [secondsLeft, setSecondsLeft] = useState<number>(30);
   const [timeoutFlash, setTimeoutFlash] = useState<string | null>(null);
+  const timeoutFlashTimerRef = useRef<number | null>(null);
+  const flashTimeoutBanner = useCallback((message: string) => {
+    setTimeoutFlash(message);
+    if (timeoutFlashTimerRef.current !== null) {
+      window.clearTimeout(timeoutFlashTimerRef.current);
+    }
+    timeoutFlashTimerRef.current = window.setTimeout(() => {
+      timeoutFlashTimerRef.current = null;
+      setTimeoutFlash(null);
+    }, 2200);
+  }, []);
+  const activeSettlementRetryRef = useRef<(() => Promise<void>) | null>(null);
   const turnTimeoutDispatchedRef = useRef<number | null>(null);
   const [aiPreview, setAiPreview] = useState<{
     showGuide: boolean;
@@ -394,14 +416,40 @@ export const GameView: React.FC<GameViewProps> = ({
   const realtimeMatchDocRef = useRef<SupabaseMatchDoc | null>(null);
   const [rankedError, setRankedError] = useState<string | null>(null);
   const [rankedSyncing, setRankedSyncing] = useState<boolean>(false);
+  const [rankedSyncBannerVisible, setRankedSyncBannerVisible] = useState<boolean>(false);
+  const [hasFailedRankedShot, setHasFailedRankedShot] = useState<boolean>(false);
   const rankedActionInFlightRef = useRef<boolean>(false);
+  const rankedStateFetchInFlightRef = useRef<boolean>(false);
   const rankedBotLoopActiveRef = useRef<boolean>(false);
   const rankedServerVerifiedRef = useRef<boolean>(Boolean(onlineMatch?.serverVerified));
   const lastAnimatedRefereeSeqRef = useRef<number>(onlineMatch?.seq || 1);
+  const failedRankedShotRef = useRef<{
+    matchId: string;
+    actionId: string;
+    expectedSeq: number;
+    shot: {
+      angle: number;
+      power: number;
+      spinX: number;
+      spinY: number;
+      cueBallPos?: { x: number; y: number };
+    };
+  } | null>(null);
   const pendingRankedOutcomeRef = useRef<{
     res: RankedRefereeNormalizedState;
     deadlineMs: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (!rankedSyncing) {
+      setRankedSyncBannerVisible(false);
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setRankedSyncBannerVisible(true);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [rankedSyncing]);
   const pendingRealtimeResolutionRef = useRef<{
     docData: SupabaseMatchDoc;
     turnDeadlineAt: number;
@@ -446,9 +494,13 @@ export const GameView: React.FC<GameViewProps> = ({
       setSecondsLeft(30);
       setAiPreview(null);
       setResultSummary(null);
+      activeSettlementRetryRef.current = null;
       setRankedError(null);
       setRankedSyncing(false);
+      setHasFailedRankedShot(false);
+      failedRankedShotRef.current = null;
       rankedActionInFlightRef.current = false;
+      rankedStateFetchInFlightRef.current = false;
       rankedBotLoopActiveRef.current = false;
       rankedServerVerifiedRef.current = Boolean(onlineMatch.serverVerified);
       setShowVsBanner(true);
@@ -457,6 +509,7 @@ export const GameView: React.FC<GameViewProps> = ({
     }
     if (practiceConfig?.isQuickMatch && practiceConfig?.opponent) {
       quickMatchSettledRef.current = false;
+      activeSettlementRetryRef.current = null;
       turnTimeoutDispatchedRef.current = null;
       setPracticeStartMs(Date.now());
       setTurnDeadlineAt(Date.now() + TURN_DURATION_MS);
@@ -486,12 +539,17 @@ export const GameView: React.FC<GameViewProps> = ({
   const resetPracticeMatch = useCallback(() => {
     audioEngine.playClick();
     quickMatchSettledRef.current = false;
+    activeSettlementRetryRef.current = null;
     turnTimeoutDispatchedRef.current = null;
     ballsRef.current = createRackForVariant(activeVariant);
     setRules(createInitialRulesState('A', activeVariant, localFormat));
     setSimulating(false);
     setResultSummary(null);
     setAiPreview(null);
+    if (timeoutFlashTimerRef.current !== null) {
+      window.clearTimeout(timeoutFlashTimerRef.current);
+      timeoutFlashTimerRef.current = null;
+    }
     setTimeoutFlash(null);
     updateAimAngleLocal(0);
     setPower(0);
@@ -598,8 +656,9 @@ export const GameView: React.FC<GameViewProps> = ({
         Boolean(oppMeta.isBot),
         curProfile.rankPoints ?? 0,
         localFormat,
+        false,
+        false,
       );
-      const prog = applyXpProgress(curProfile.level, curProfile.xp, rew.xpEarned);
 
       if (!soundPlayedMatchIdsRef.current.has(onlineMatch.matchId)) {
         soundPlayedMatchIdsRef.current.add(onlineMatch.matchId);
@@ -609,10 +668,14 @@ export const GameView: React.FC<GameViewProps> = ({
 
       const alreadySettled =
         realtimeSettledRef.current || settledMatchIdsRef.current.has(onlineMatch.matchId);
+      const supabaseActive = isSupabaseSessionActive();
 
       setResultSummary((prev) => ({
         isPractice: false,
         isRanked: isRankedOnline,
+        settlementStatus: prev?.settlementStatus ?? (supabaseActive ? 'settling' : 'offline'),
+        settlementError: prev?.settlementError,
+        retryingSettlement: prev?.retryingSettlement ?? false,
         rankedSettlementPaused: prev?.rankedSettlementPaused ?? false,
         rankedSettlementNote: prev?.rankedSettlementNote,
         rankDelta: prev?.rankDelta ?? 0,
@@ -647,11 +710,15 @@ export const GameView: React.FC<GameViewProps> = ({
         },
         ...(onlineMatch.playerA2 ? { playerA2: onlineMatch.playerA2 } : {}),
         ...(onlineMatch.playerB2 ? { playerB2: onlineMatch.playerB2 } : {}),
-        xpEarned: prev?.xpEarned ?? (isRankedOnline ? 0 : rew.xpEarned),
-        coinsEarned: prev?.coinsEarned ?? (isRankedOnline ? 0 : rew.coinsEarned),
-        baseCoinsEarned: prev?.baseCoinsEarned ?? (isRankedOnline ? 0 : rew.baseCoinsEarned),
-        betCoinsWon: prev?.betCoinsWon ?? (isRankedOnline ? 0 : rew.betPotWon),
-        ratingDelta: prev?.ratingDelta ?? (isRankedOnline ? 0 : delta),
+        xpEarned: prev?.xpEarned ?? 0,
+        coinsEarned:
+          prev?.coinsEarned ?? (supabaseActive || isRankedOnline ? 0 : rew.coinsEarned),
+        baseCoinsEarned:
+          prev?.baseCoinsEarned ?? (supabaseActive || isRankedOnline ? 0 : rew.baseCoinsEarned),
+        betCoinsWon:
+          prev?.betCoinsWon ?? (supabaseActive || isRankedOnline ? 0 : rew.betPotWon),
+        ratingDelta:
+          prev?.ratingDelta ?? (supabaseActive || isRankedOnline ? 0 : delta),
         rematchRequestedByOpponent: prev?.rematchRequestedByOpponent ?? false,
         rematchRequestedByYou: prev?.rematchRequestedByYou ?? false,
         rematchStatus: prev?.rematchStatus ?? 'idle',
@@ -661,11 +728,9 @@ export const GameView: React.FC<GameViewProps> = ({
       realtimeSettledRef.current = true;
       settledMatchIdsRef.current.add(onlineMatch.matchId);
 
-      if (!isRankedOnline && !isSupabaseSessionActive()) {
+      if (!isRankedOnline && !supabaseActive) {
         const optimisticProfile: UserProfile = {
           ...curProfile,
-          level: prog.level,
-          xp: prog.xp,
           coins: Math.max(0, curProfile.coins + rew.coinsEarned - onlineMatch.entryFee),
           rating: Math.max(100, curProfile.rating + delta),
           matches: curProfile.matches + 1,
@@ -682,136 +747,235 @@ export const GameView: React.FC<GameViewProps> = ({
         onProfileUpdateRef.current(optimisticProfile);
       }
 
-      if (isSupabaseSessionActive()) {
+      if (supabaseActive) {
         if (
           onlineMatch.gameMode === 'online_ranked' ||
           onlineMatch.gameMode === 'quick_match' ||
           onlineMatch.gameMode === 'private_room'
         ) {
           const attemptOnlineSettle = async (attempt = 0): Promise<void> => {
-            const settled = await settleOnlineMatchViaSupabase({
-              matchId: onlineMatch.matchId,
-              winnerSlot,
-              winReason,
-              shots: myShots,
-              duration: dur,
-              isBot: Boolean(oppMeta.isBot),
-            });
-            if (!settled.ok) {
-              if (
-                attempt < 4 &&
-                (settled.error?.toLowerCase().includes('not completed yet') ||
-                  settled.error?.toLowerCase().includes('belum selesai'))
-              ) {
-                await new Promise((r) => window.setTimeout(r, 600));
-                return attemptOnlineSettle(attempt + 1);
-              }
-              if (isRankedOnline) {
+            try {
+              const settled = await settleOnlineMatchViaSupabase({
+                matchId: onlineMatch.matchId,
+                winnerSlot,
+                winReason,
+                shots: myShots,
+                duration: dur,
+                isBot: Boolean(oppMeta.isBot),
+              });
+              if (!settled.ok) {
+                if (
+                  attempt < 4 &&
+                  (settled.error?.toLowerCase().includes('not completed yet') ||
+                    settled.error?.toLowerCase().includes('belum selesai'))
+                ) {
+                  await new Promise((r) => window.setTimeout(r, 600));
+                  return attemptOnlineSettle(attempt + 1);
+                }
+                const errMsg =
+                  settled.error ||
+                  (settingsRef.current.language === 'id'
+                    ? 'Gagal mengonfirmasi hasil ke server.'
+                    : 'Failed to verify match settlement with server.');
                 setResultSummary((prev) =>
                   prev
                     ? {
                         ...prev,
-                        isRanked: true,
-                        rankedSettlementPaused: true,
-                        rankedSettlementNote: settled.error,
-                        rankDelta: 0,
-                        coinsEarned: 0,
-                        baseCoinsEarned: 0,
-                        betCoinsWon: 0,
-                        xpEarned: 0,
-                        ratingDelta: 0,
+                        settlementStatus: 'failed',
+                        settlementError: errMsg,
+                        retryingSettlement: false,
+                        ...(isRankedOnline
+                          ? {
+                              isRanked: true,
+                              rankedSettlementPaused: true,
+                              rankedSettlementNote: errMsg,
+                              rankDelta: 0,
+                              coinsEarned: 0,
+                              baseCoinsEarned: 0,
+                              betCoinsWon: 0,
+                              xpEarned: 0,
+                              ratingDelta: 0,
+                            }
+                          : {
+                              coinsEarned: 0,
+                              baseCoinsEarned: 0,
+                              betCoinsWon: 0,
+                              xpEarned: 0,
+                              ratingDelta: 0,
+                            }),
                       }
                     : prev,
                 );
+                return;
               }
-              return;
-            }
-            const latest = profileRef.current;
-            const rpBefore = latest.rankPoints ?? 0;
-            const nextRankPts =
-              typeof settled.rankPoints === 'number' ? settled.rankPoints : rpBefore;
-            const rpDelta =
-              typeof settled.rankPointsDelta === 'number' ? settled.rankPointsDelta : nextRankPts - rpBefore;
-            const nextCoins =
-              typeof settled.coins === 'number' ? settled.coins : latest.coins;
-            const rpReason = isRankedOnline
-              ? formatRankedRpReason({
-                  won,
-                  rpDelta,
-                  playerRankBefore: rpBefore,
-                  opponentRankPoints: oppMeta.rankPoints,
-                  isBotOpponent: Boolean(oppMeta.isBot),
-                  serverVerified: true,
-                  language: settingsRef.current.language,
-                })
-              : undefined;
-            onProfileUpdateRef.current({
-              ...latest,
-              level: prog.level,
-              xp: prog.xp,
-              wins: latest.wins + (won ? 1 : 0),
-              losses: latest.losses + (won ? 0 : 1),
-              matches: latest.matches + 1,
-              rating: isRankedOnline ? latest.rating : Math.max(100, latest.rating + delta),
-              stats: applyCompletedMatchToStats(latest.stats, {
-                variant: activeVariant,
-                isRanked: isRankedOnline,
-                isBotOpponent: Boolean(oppMeta.isBot),
-                won,
-              }),
-              coins: nextCoins,
-              rankPoints: nextRankPts,
-              highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
-              updatedAt: new Date().toISOString(),
-            });
-            setResultSummary((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    isRanked: isRankedOnline,
-                    rankedSettlementPaused: false,
+              const latest = profileRef.current;
+              const authoritativeWon =
+                typeof settled.won === 'boolean' ? settled.won : won;
+              const rpBefore =
+                typeof settled.rpBefore === 'number' ? settled.rpBefore : latest.rankPoints ?? 0;
+              const nextRankPts =
+                typeof settled.rankPoints === 'number'
+                  ? settled.rankPoints
+                  : latest.rankPoints ?? 0;
+              const rpDelta =
+                typeof settled.rankPointsDelta === 'number'
+                  ? settled.rankPointsDelta
+                  : nextRankPts - rpBefore;
+              const nextCoins =
+                typeof settled.coins === 'number' ? settled.coins : latest.coins;
+              const verifiedRanked = isRankedOnline && Boolean(settled.serverVerified);
+              const verifiedXpEarned = verifiedRanked
+                ? settled.xpEarned ??
+                  computeMatchRewards(
+                    authoritativeWon,
+                    onlineMatch.entryFee,
+                    myShots,
+                    'online_ranked',
+                    Boolean(oppMeta.isBot),
                     rpBefore,
-                    rankDelta: rpDelta,
-                    newRankPoints: nextRankPts,
-                    rpReason,
-                    xpEarned: rew.xpEarned,
-                    baseCoinsEarned:
-                      typeof settled.baseCoinsDelta === 'number'
-                        ? settled.baseCoinsDelta
-                        : prev.baseCoinsEarned ?? rew.baseCoinsEarned,
-                    betCoinsWon:
-                      typeof settled.betPotWon === 'number'
-                        ? settled.betPotWon
-                        : prev.betCoinsWon ?? rew.betPotWon,
-                    coinsEarned:
-                      typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
-                        ? settled.coinsDelta
-                        : prev.coinsEarned,
-                  }
-                : prev,
-            );
-          };
-
-          void attemptOnlineSettle().catch(() => {
-            if (isRankedOnline) {
+                    localFormat,
+                    false,
+                    true,
+                  ).xpEarned
+                : 0;
+              const prevLifetimeXp = resolveLifetimeXpFromProfile(latest);
+              const xpProg = applyRankedXpProgress(prevLifetimeXp, verifiedXpEarned);
+              const resolvedLifetimeXp =
+                typeof settled.lifetimeXp === 'number'
+                  ? Math.max(prevLifetimeXp, settled.lifetimeXp)
+                  : xpProg.nextLifetimeXp;
+              const resolvedLevel = Math.min(
+                MAX_ACCOUNT_LEVEL,
+                typeof settled.level === 'number'
+                  ? settled.level
+                  : getLevelFromLifetimeXp(resolvedLifetimeXp),
+              );
+              const milestoneUpdated = applyLevelMilestonesToProfile(
+                {
+                  ...latest,
+                  level: resolvedLevel,
+                  xp: resolvedLifetimeXp,
+                  lifetimeXp: resolvedLifetimeXp,
+                  ...(settled.ownedItems ? { ownedItems: settled.ownedItems } : {}),
+                  ...(settled.ownedBackgrounds ? { ownedBackgrounds: settled.ownedBackgrounds } : {}),
+                  ...(settled.claimedLevelMilestones
+                    ? { claimedLevelMilestones: settled.claimedLevelMilestones }
+                    : {}),
+                },
+                resolvedLevel,
+              ).profile;
+              const rpReason = isRankedOnline
+                ? formatRankedRpReason({
+                    won: authoritativeWon,
+                    rpDelta,
+                    playerRankBefore: rpBefore,
+                    opponentRankPoints: oppMeta.rankPoints,
+                    isBotOpponent: Boolean(oppMeta.isBot),
+                    serverVerified: true,
+                    language: settingsRef.current.language,
+                  })
+                : undefined;
+              const shouldIncrementStats = !settled.alreadySettled;
+              onProfileUpdateRef.current({
+                ...milestoneUpdated,
+                ...(shouldIncrementStats
+                  ? {
+                      wins: latest.wins + (authoritativeWon ? 1 : 0),
+                      losses: latest.losses + (authoritativeWon ? 0 : 1),
+                      matches: latest.matches + 1,
+                      rating: isRankedOnline
+                        ? latest.rating
+                        : Math.max(100, latest.rating + delta),
+                      stats: applyCompletedMatchToStats(latest.stats, {
+                        variant: activeVariant,
+                        isRanked: isRankedOnline,
+                        isBotOpponent: Boolean(oppMeta.isBot),
+                        won: authoritativeWon,
+                      }),
+                    }
+                  : {}),
+                coins: nextCoins,
+                rankPoints: nextRankPts,
+                highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
+                updatedAt: new Date().toISOString(),
+              });
+              const resolvedCoinsDelta =
+                typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
+                  ? settled.coinsDelta
+                  : rew.coinsEarned;
               setResultSummary((prev) =>
-                prev ? { ...prev, rankedSettlementPaused: true, rankDelta: 0, coinsEarned: 0 } : prev,
+                prev
+                  ? {
+                      ...prev,
+                      isRanked: isRankedOnline,
+                      settlementStatus: 'settled',
+                      settlementError: undefined,
+                      retryingSettlement: false,
+                      rankedSettlementPaused: false,
+                      rpBefore,
+                      rankDelta: rpDelta,
+                      newRankPoints: nextRankPts,
+                      rpReason,
+                      xpEarned: verifiedXpEarned,
+                      baseCoinsEarned:
+                        typeof settled.baseCoinsDelta === 'number'
+                          ? settled.baseCoinsDelta
+                          : rew.baseCoinsEarned,
+                      betCoinsWon:
+                        typeof settled.betPotWon === 'number'
+                          ? settled.betPotWon
+                          : rew.betPotWon,
+                      coinsEarned: resolvedCoinsDelta,
+                      ratingDelta: isRankedOnline ? 0 : delta,
+                    }
+                  : prev,
+              );
+            } catch (err) {
+              const errMsg =
+                err instanceof Error
+                  ? err.message
+                  : settingsRef.current.language === 'id'
+                    ? 'Koneksi ke server terputus saat mencatat hasil.'
+                    : 'Network error while verifying match rewards.';
+              setResultSummary((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      settlementStatus: 'failed',
+                      settlementError: errMsg,
+                      retryingSettlement: false,
+                      ...(isRankedOnline ? { rankedSettlementPaused: true, rankDelta: 0 } : {}),
+                      coinsEarned: 0,
+                      xpEarned: 0,
+                    }
+                  : prev,
               );
             }
-          });
+          };
+
+          activeSettlementRetryRef.current = async () => {
+            setResultSummary((prev) =>
+              prev
+                ? { ...prev, settlementStatus: 'settling', retryingSettlement: true, settlementError: undefined }
+                : prev,
+            );
+            await attemptOnlineSettle(0);
+          };
+          void attemptOnlineSettle(0);
         } else {
-          void settleNonRankedMatchViaSupabase({
-            matchId: onlineMatch.matchId,
-            won,
-            shots: myShots,
-            duration: dur,
-            opponentName: oppMeta.username,
-            opponentAvatar: oppMeta.avatar,
-            opponentRating: oppRating,
-            isBot: Boolean(oppMeta.isBot),
-            gameVariant: activeVariant,
-          })
-            .then((settled) => {
+          const attemptNonRankedSettle = async () => {
+            try {
+              const settled = await settleNonRankedMatchViaSupabase({
+                matchId: onlineMatch.matchId,
+                won,
+                shots: myShots,
+                duration: dur,
+                opponentName: oppMeta.username,
+                opponentAvatar: oppMeta.avatar,
+                opponentRating: oppRating,
+                isBot: Boolean(oppMeta.isBot),
+                gameVariant: activeVariant,
+              });
               if (settled.ok) {
                 if (settled.profile) {
                   onProfileUpdateRef.current(settled.profile);
@@ -820,23 +984,65 @@ export const GameView: React.FC<GameViewProps> = ({
                   prev
                     ? {
                         ...prev,
-                        xpEarned: settled.xpEarned ?? prev.xpEarned,
+                        settlementStatus: 'settled',
+                        settlementError: undefined,
+                        retryingSettlement: false,
+                        xpEarned: 0,
                         baseCoinsEarned:
                           typeof settled.baseCoinsEarned === 'number'
                             ? settled.baseCoinsEarned
-                            : prev.baseCoinsEarned,
+                            : rew.baseCoinsEarned,
                         betCoinsWon:
                           typeof settled.betCoinsWon === 'number'
                             ? settled.betCoinsWon
-                            : prev.betCoinsWon,
+                            : rew.betPotWon,
                         coinsEarned:
-                          typeof settled.coinsEarned === 'number' ? settled.coinsEarned : prev.coinsEarned,
+                          typeof settled.coinsEarned === 'number'
+                            ? settled.coinsEarned
+                            : rew.coinsEarned,
+                        ratingDelta: delta,
+                      }
+                    : prev,
+                );
+              } else {
+                setResultSummary((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        settlementStatus: 'failed',
+                        settlementError:
+                          settled.error ||
+                          (settingsRef.current.language === 'id'
+                            ? 'Gagal mencatat hasil pertandingan.'
+                            : 'Failed to settle match rewards.'),
+                        retryingSettlement: false,
                       }
                     : prev,
                 );
               }
-            })
-            .catch(() => {});
+            } catch (err) {
+              setResultSummary((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      settlementStatus: 'failed',
+                      settlementError:
+                        err instanceof Error ? err.message : 'Network settlement error',
+                      retryingSettlement: false,
+                    }
+                  : prev,
+              );
+            }
+          };
+          activeSettlementRetryRef.current = async () => {
+            setResultSummary((prev) =>
+              prev
+                ? { ...prev, settlementStatus: 'settling', retryingSettlement: true, settlementError: undefined }
+                : prev,
+            );
+            await attemptNonRankedSettle();
+          };
+          void attemptNonRankedSettle();
         }
       }
     },
@@ -902,12 +1108,19 @@ export const GameView: React.FC<GameViewProps> = ({
         Boolean(oppMeta.isBot),
         rpBefore,
         '1v1',
+        false,
+        rpEligible,
       );
-      const prog = applyXpProgress(curProfile.level, curProfile.xp, rew.xpEarned);
 
+      const supabaseActive = isSupabaseSessionActive();
       setResultSummary((prev) => ({
         isPractice: false,
         isRanked: true,
+        settlementStatus:
+          prev?.settlementStatus ??
+          (!rpEligible ? 'settled' : supabaseActive ? 'settling' : 'offline'),
+        settlementError: prev?.settlementError,
+        retryingSettlement: prev?.retryingSettlement ?? false,
         rankedSettlementPaused: prev?.rankedSettlementPaused ?? !rpEligible,
         rankedSettlementNote:
           prev?.rankedSettlementNote ??
@@ -954,7 +1167,7 @@ export const GameView: React.FC<GameViewProps> = ({
           shots: shotCountB,
           potted: pottedCountB,
         },
-        xpEarned: prev?.xpEarned ?? (rpEligible ? rew.xpEarned : 0),
+        xpEarned: prev?.xpEarned ?? 0,
         coinsEarned: prev?.coinsEarned ?? 0,
         baseCoinsEarned: prev?.baseCoinsEarned ?? 0,
         betCoinsWon: prev?.betCoinsWon ?? 0,
@@ -967,123 +1180,187 @@ export const GameView: React.FC<GameViewProps> = ({
       if (!rpEligible) return;
       const alreadySettled =
         realtimeSettledRef.current || settledMatchIdsRef.current.has(onlineMatch.matchId);
-      if (alreadySettled || !isSupabaseSessionActive()) return;
+      if (alreadySettled || !supabaseActive) return;
 
       realtimeSettledRef.current = true;
       settledMatchIdsRef.current.add(onlineMatch.matchId);
 
       const attemptRankedSettle = async (attempt = 0): Promise<void> => {
-        const settled = await settleOnlineMatchViaSupabase({
-          matchId: onlineMatch.matchId,
-          winnerSlot: verifiedWinnerSlot,
-          winReason,
-          shots: myShots,
-          duration: dur,
-          isBot: Boolean(oppMeta.isBot),
-        });
-        if (!settled.ok) {
-          if (attempt < 4 && settled.error?.toLowerCase().includes('not completed yet')) {
-            await new Promise((r) => window.setTimeout(r, 600));
-            return attemptRankedSettle(attempt + 1);
+        try {
+          const settled = await settleOnlineMatchViaSupabase({
+            matchId: onlineMatch.matchId,
+            winnerSlot: verifiedWinnerSlot,
+            winReason,
+            shots: myShots,
+            duration: dur,
+            isBot: Boolean(oppMeta.isBot),
+          });
+          if (!settled.ok) {
+            if (attempt < 4 && settled.error?.toLowerCase().includes('not completed yet')) {
+              await new Promise((r) => window.setTimeout(r, 600));
+              return attemptRankedSettle(attempt + 1);
+            }
+            const errMsg =
+              settled.error ||
+              (settingsRef.current.language === 'id'
+                ? 'Settlement RP gagal diverifikasi di server.'
+                : 'Failed to verify Ranked RP settlement on server.');
+            setResultSummary((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    isRanked: true,
+                    settlementStatus: 'failed',
+                    settlementError: errMsg,
+                    retryingSettlement: false,
+                    rankedSettlementPaused: true,
+                    rankedSettlementNote: errMsg,
+                    rankDelta: 0,
+                    rpBefore,
+                    newRankPoints: rpBefore,
+                    xpEarned: 0,
+                    coinsEarned: 0,
+                    baseCoinsEarned: 0,
+                    betCoinsWon: 0,
+                  }
+                : prev,
+            );
+            return;
           }
+
+          const latest = profileRef.current;
+          const authoritativeWon = typeof settled.won === 'boolean' ? settled.won : won;
+          const beforePts =
+            typeof settled.rpBefore === 'number' ? settled.rpBefore : latest.rankPoints ?? 0;
+          const nextRankPts = typeof settled.rankPoints === 'number' ? settled.rankPoints : beforePts;
+          const rpDelta =
+            typeof settled.rankPointsDelta === 'number' ? settled.rankPointsDelta : nextRankPts - beforePts;
+          const nextCoins = typeof settled.coins === 'number' ? settled.coins : latest.coins;
+          const verifiedXpEarned = settled.serverVerified === false
+            ? 0
+            : settled.xpEarned ?? rew.xpEarned;
+          const prevLifetimeXp = resolveLifetimeXpFromProfile(latest);
+          const xpProg = applyRankedXpProgress(prevLifetimeXp, verifiedXpEarned);
+          const resolvedLifetimeXp =
+            typeof settled.lifetimeXp === 'number'
+              ? Math.max(prevLifetimeXp, settled.lifetimeXp)
+              : xpProg.nextLifetimeXp;
+          const resolvedLevel = Math.min(
+            MAX_ACCOUNT_LEVEL,
+            typeof settled.level === 'number'
+              ? settled.level
+              : getLevelFromLifetimeXp(resolvedLifetimeXp),
+          );
+          const milestoneProfile = applyLevelMilestonesToProfile(
+            {
+              ...latest,
+              level: resolvedLevel,
+              xp: resolvedLifetimeXp,
+              lifetimeXp: resolvedLifetimeXp,
+              ...(settled.ownedItems ? { ownedItems: settled.ownedItems } : {}),
+              ...(settled.ownedBackgrounds ? { ownedBackgrounds: settled.ownedBackgrounds } : {}),
+              ...(settled.claimedLevelMilestones
+                ? { claimedLevelMilestones: settled.claimedLevelMilestones }
+                : {}),
+            },
+            resolvedLevel,
+          ).profile;
+          const rpReason = formatRankedRpReason({
+            won: authoritativeWon,
+            rpDelta,
+            playerRankBefore: beforePts,
+            opponentRankPoints: oppMeta.rankPoints,
+            isBotOpponent: Boolean(oppMeta.isBot),
+            serverVerified: true,
+            language: settingsRef.current.language,
+          });
+          const shouldIncrementStats = !settled.alreadySettled;
+
+          onProfileUpdateRef.current({
+            ...milestoneProfile,
+            ...(shouldIncrementStats
+              ? {
+                  wins: latest.wins + (authoritativeWon ? 1 : 0),
+                  losses: latest.losses + (authoritativeWon ? 0 : 1),
+                  matches: latest.matches + 1,
+                  stats: applyCompletedMatchToStats(latest.stats, {
+                    variant: activeVariant,
+                    isRanked: true,
+                    isBotOpponent: Boolean(oppMeta.isBot),
+                    won: authoritativeWon,
+                  }),
+                }
+              : {}),
+            coins: nextCoins,
+            rankPoints: nextRankPts,
+            highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
+            updatedAt: new Date().toISOString(),
+          });
+
           setResultSummary((prev) =>
             prev
               ? {
                   ...prev,
                   isRanked: true,
-                  rankedSettlementPaused: true,
-                  rankedSettlementNote: settled.error,
-                  rankDelta: 0,
-                  rpBefore,
-                  newRankPoints: rpBefore,
-                  coinsEarned: 0,
-                  baseCoinsEarned: 0,
-                  betCoinsWon: 0,
+                  settlementStatus: 'settled',
+                  settlementError: undefined,
+                  retryingSettlement: false,
+                  rankedSettlementPaused: false,
+                  rpBefore: beforePts,
+                  rankDelta: rpDelta,
+                  newRankPoints: nextRankPts,
+                  rpReason,
+                  xpEarned: verifiedXpEarned,
+                  baseCoinsEarned:
+                    typeof settled.baseCoinsDelta === 'number'
+                      ? settled.baseCoinsDelta
+                      : rew.baseCoinsEarned,
+                  betCoinsWon:
+                    typeof settled.betPotWon === 'number' ? settled.betPotWon : rew.betPotWon,
+                  coinsEarned:
+                    typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
+                      ? settled.coinsDelta
+                      : rew.coinsEarned,
                 }
               : prev,
           );
-          return;
+        } catch (err) {
+          setResultSummary((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  settlementStatus: 'failed',
+                  settlementError:
+                    err instanceof Error ? err.message : 'Network error during Ranked settlement.',
+                  retryingSettlement: false,
+                  rankedSettlementPaused: true,
+                  rankDelta: 0,
+                  xpEarned: 0,
+                  coinsEarned: 0,
+                }
+              : prev,
+          );
         }
-
-        const latest = profileRef.current;
-        const beforePts = latest.rankPoints ?? 0;
-        const nextRankPts = typeof settled.rankPoints === 'number' ? settled.rankPoints : beforePts;
-        const rpDelta =
-          typeof settled.rankPointsDelta === 'number' ? settled.rankPointsDelta : nextRankPts - beforePts;
-        const nextCoins = typeof settled.coins === 'number' ? settled.coins : latest.coins;
-        const rpReason = formatRankedRpReason({
-          won,
-          rpDelta,
-          playerRankBefore: beforePts,
-          opponentRankPoints: oppMeta.rankPoints,
-          isBotOpponent: Boolean(oppMeta.isBot),
-          serverVerified: true,
-          language: settingsRef.current.language,
-        });
-
-        onProfileUpdateRef.current({
-          ...latest,
-          level: prog.level,
-          xp: prog.xp,
-          wins: latest.wins + (won ? 1 : 0),
-          losses: latest.losses + (won ? 0 : 1),
-          matches: latest.matches + 1,
-          stats: applyCompletedMatchToStats(latest.stats, {
-            variant: activeVariant,
-            isRanked: true,
-            isBotOpponent: Boolean(oppMeta.isBot),
-            won,
-          }),
-          coins: nextCoins,
-          rankPoints: nextRankPts,
-          highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
-          updatedAt: new Date().toISOString(),
-        });
-
-        setResultSummary((prev) =>
-          prev
-            ? {
-                ...prev,
-                isRanked: true,
-                rankedSettlementPaused: false,
-                rpBefore: beforePts,
-                rankDelta: rpDelta,
-                newRankPoints: nextRankPts,
-                rpReason,
-                xpEarned: rew.xpEarned,
-                baseCoinsEarned:
-                  typeof settled.baseCoinsDelta === 'number'
-                    ? settled.baseCoinsDelta
-                    : rew.baseCoinsEarned,
-                betCoinsWon:
-                  typeof settled.betPotWon === 'number' ? settled.betPotWon : rew.betPotWon,
-                coinsEarned:
-                  typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
-                    ? settled.coinsDelta
-                    : prev.coinsEarned,
-              }
-            : prev,
-        );
       };
 
-      void attemptRankedSettle().catch(() => {
+      activeSettlementRetryRef.current = async () => {
         setResultSummary((prev) =>
           prev
-            ? {
-                ...prev,
-                rankedSettlementPaused: true,
-                rankDelta: 0,
-                coinsEarned: 0,
-              }
+            ? { ...prev, settlementStatus: 'settling', retryingSettlement: true, settlementError: undefined }
             : prev,
         );
-      });
+        await attemptRankedSettle(0);
+      };
+      void attemptRankedSettle(0);
     },
     [onlineMatch, activeVariant, yourSlot],
   );
 
   const commitRefereeOutcomeImmediately = useCallback(
     (res: RankedRefereeNormalizedState) => {
+      if (res.seq > 0 && res.seq < realtimeSeqRef.current) {
+        return;
+      }
       if (res.seq > 0) {
         realtimeSeqRef.current = res.seq;
         lastAnimatedRefereeSeqRef.current = Math.max(lastAnimatedRefereeSeqRef.current, res.seq);
@@ -1094,6 +1371,9 @@ export const GameView: React.FC<GameViewProps> = ({
       if (res.serverVerified) {
         rankedServerVerifiedRef.current = true;
       }
+      failedRankedShotRef.current = null;
+      setHasFailedRankedShot(false);
+      setRankedError(null);
       if (res.balls && res.balls.length > 0) {
         ballsRef.current = res.balls.map((b) => ({ ...b }));
         syncPocketedSnapshot();
@@ -1123,6 +1403,9 @@ export const GameView: React.FC<GameViewProps> = ({
 
   const adoptRefereeState = useCallback(
     (res: RankedRefereeNormalizedState) => {
+      if (res.seq > 0 && res.seq < realtimeSeqRef.current) {
+        return;
+      }
       if (res.seq > 0) {
         realtimeSeqRef.current = res.seq;
       }
@@ -1132,6 +1415,9 @@ export const GameView: React.FC<GameViewProps> = ({
       if (res.serverVerified) {
         rankedServerVerifiedRef.current = true;
       }
+      failedRankedShotRef.current = null;
+      setHasFailedRankedShot(false);
+      setRankedError(null);
 
       const lastActionKind = String(res.lastAction?.action || res.lastAction?.type || '').toLowerCase();
       const shotToReplay =
@@ -1366,15 +1652,22 @@ export const GameView: React.FC<GameViewProps> = ({
         const incomingSeq = Math.max(Number(docData.seq || 0), Number(docData.lastAction?.seq || 0));
         if (
           !rankedActionInFlightRef.current &&
+          !rankedStateFetchInFlightRef.current &&
+          rulesRef.current.phase !== 'gameover' &&
           (incomingSeq > realtimeSeqRef.current || docData.status === 'completed')
         ) {
-          void invokeRankedReferee('state', { matchId: onlineMatch.matchId }).then((res) => {
-            if (!res.ok) return;
-            adoptRefereeState(res);
-            if (res.botNext && res.status !== 'completed') {
-              void runRankedBotLoop(onlineMatch.matchId);
-            }
-          });
+          rankedStateFetchInFlightRef.current = true;
+          void invokeRankedReferee('state', { matchId: onlineMatch.matchId })
+            .then((res) => {
+              if (!res.ok) return;
+              adoptRefereeState(res);
+              if (res.botNext && res.status !== 'completed') {
+                void runRankedBotLoop(onlineMatch.matchId);
+              }
+            })
+            .finally(() => {
+              rankedStateFetchInFlightRef.current = false;
+            });
         }
         return;
       }
@@ -1480,8 +1773,7 @@ export const GameView: React.FC<GameViewProps> = ({
             docData.rules.turnDeadlineAt ?? action.turnDeadlineAt ?? Date.now() + TURN_DURATION_MS,
           );
           audioEngine.playNotification();
-          setTimeoutFlash(t(settingsRef.current.language, 'timeExpired'));
-          window.setTimeout(() => setTimeoutFlash(null), 2200);
+          flashTimeoutBanner(t(settingsRef.current.language, 'timeExpired'));
         } else if (action.type === 'chat') {
           const senderUid = String(action.senderUid || '');
           const bubble: ChatBubble = {
@@ -1937,13 +2229,21 @@ export const GameView: React.FC<GameViewProps> = ({
             const isRankedBot = onlineMatch?.gameMode === 'online_ranked';
             const resolvedWinnerId = nextRules.winner === 'A' ? sm.pAInfo.uid : sm.pBInfo.uid;
             const isPassPlayLocal = !isOnline && (subMode === 'local_2p' || subMode === 'local_2v2_pass');
+            const supabaseActive = isSupabaseSessionActive();
+            const waitBackendConfirm = isPaidMode && supabaseActive;
 
             setResultSummary({
               isPractice: !isPaidMode,
               isLocalPassPlay: isPassPlayLocal,
               isRanked: isRankedBot,
+              settlementStatus: !isPaidMode
+                ? 'offline'
+                : waitBackendConfirm
+                  ? 'settling'
+                  : 'offline',
               rankedSettlementPaused: false,
               rankDelta: 0,
+              rpBefore: profileRef.current.rankPoints ?? 0,
               newRankPoints: profileRef.current.rankPoints ?? 0,
               matchFormat: localFormat,
               winnerId: resolvedWinnerId,
@@ -1973,11 +2273,11 @@ export const GameView: React.FC<GameViewProps> = ({
               },
               ...(is2v2 && sm.pA2Info ? { playerA2: sm.pA2Info } : {}),
               ...(is2v2 && sm.pB2Info ? { playerB2: sm.pB2Info } : {}),
-              xpEarned: isRankedBot ? 0 : fallbackRew.xpEarned,
-              coinsEarned: isRankedBot ? 0 : fallbackRew.coinsEarned,
-              baseCoinsEarned: isRankedBot ? 0 : fallbackRew.baseCoinsEarned,
-              betCoinsWon: isRankedBot ? 0 : fallbackRew.betPotWon,
-              ratingDelta: isRankedBot ? 0 : fallbackDelta,
+              xpEarned: 0,
+              coinsEarned: waitBackendConfirm || isRankedBot ? 0 : fallbackRew.coinsEarned,
+              baseCoinsEarned: waitBackendConfirm || isRankedBot ? 0 : fallbackRew.baseCoinsEarned,
+              betCoinsWon: waitBackendConfirm || isRankedBot ? 0 : fallbackRew.betPotWon,
+              ratingDelta: waitBackendConfirm || isRankedBot ? 0 : fallbackDelta,
               rematchRequestedByOpponent: false,
               rematchRequestedByYou: false,
             });
@@ -1990,98 +2290,203 @@ export const GameView: React.FC<GameViewProps> = ({
             ) {
               realtimeSettledRef.current = true;
               settledMatchIdsRef.current.add(onlineMatch.matchId);
-              if (isSupabaseSessionActive()) {
-                void settleOnlineMatchViaSupabase({
-                  matchId: onlineMatch.matchId,
-                  winnerSlot: nextRules.winner,
-                  winReason: nextRules.winReason || 'Match Complete',
-                  shots: nextRules.shotCountA,
-                  duration: dur,
-                  isBot: true,
-                })
-                  .then((settled) => {
+              if (supabaseActive) {
+                const attemptBotOnlineSettle = async (): Promise<void> => {
+                  try {
+                    const settled = await settleOnlineMatchViaSupabase({
+                      matchId: onlineMatch.matchId,
+                      winnerSlot: nextRules.winner!,
+                      winReason: nextRules.winReason || 'Match Complete',
+                      shots: nextRules.shotCountA,
+                      duration: dur,
+                      isBot: true,
+                    });
                     if (settled.ok) {
                       const latest = profileRef.current;
-                      const prog = applyXpProgress(latest.level, latest.xp, fallbackRew.xpEarned);
+                      const authoritativeWon =
+                        typeof settled.won === 'boolean' ? settled.won : wonMatch;
+                      const beforePts =
+                        typeof settled.rpBefore === 'number'
+                          ? settled.rpBefore
+                          : latest.rankPoints ?? 0;
                       const nextRankPts =
                         typeof settled.rankPoints === 'number'
                           ? settled.rankPoints
                           : latest.rankPoints ?? 0;
+                      const rpDelta =
+                        typeof settled.rankPointsDelta === 'number'
+                          ? settled.rankPointsDelta
+                          : nextRankPts - beforePts;
                       const nextCoins =
                         typeof settled.coins === 'number' ? settled.coins : latest.coins;
+                      const verifiedXpEarned =
+                        isRankedBot && settled.serverVerified !== false
+                          ? settled.xpEarned ??
+                            computeMatchRewards(
+                              authoritativeWon,
+                              onlineMatch.entryFee,
+                              nextRules.shotCountA,
+                              'online_ranked',
+                              true,
+                              beforePts,
+                              localFormat,
+                              false,
+                              true,
+                            ).xpEarned
+                          : 0;
+                      const prevLifetimeXp = resolveLifetimeXpFromProfile(latest);
+                      const xpProg = applyRankedXpProgress(prevLifetimeXp, verifiedXpEarned);
+                      const resolvedLifetimeXp =
+                        typeof settled.lifetimeXp === 'number'
+                          ? Math.max(prevLifetimeXp, settled.lifetimeXp)
+                          : xpProg.nextLifetimeXp;
+                      const resolvedLevel = Math.min(
+                        MAX_ACCOUNT_LEVEL,
+                        typeof settled.level === 'number'
+                          ? settled.level
+                          : getLevelFromLifetimeXp(resolvedLifetimeXp),
+                      );
+                      const milestoneProfile = applyLevelMilestonesToProfile(
+                        {
+                          ...latest,
+                          level: resolvedLevel,
+                          xp: resolvedLifetimeXp,
+                          lifetimeXp: resolvedLifetimeXp,
+                          ...(settled.ownedItems ? { ownedItems: settled.ownedItems } : {}),
+                          ...(settled.ownedBackgrounds
+                            ? { ownedBackgrounds: settled.ownedBackgrounds }
+                            : {}),
+                          ...(settled.claimedLevelMilestones
+                            ? { claimedLevelMilestones: settled.claimedLevelMilestones }
+                            : {}),
+                        },
+                        resolvedLevel,
+                      ).profile;
+                      const shouldIncrementStats = !settled.alreadySettled;
                       onProfileUpdateRef.current({
-                        ...latest,
-                        level: prog.level,
-                        xp: prog.xp,
+                        ...milestoneProfile,
                         coins: nextCoins,
                         rankPoints: nextRankPts,
                         highestRankPoints: Math.max(latest.highestRankPoints ?? 0, nextRankPts),
-                        wins: latest.wins + (wonMatch ? 1 : 0),
-                        losses: latest.losses + (wonMatch ? 0 : 1),
-                        matches: latest.matches + 1,
-                        stats: applyCompletedMatchToStats(latest.stats, {
-                          variant: activeVariant,
-                          isRanked: onlineMatch.gameMode === 'online_ranked',
-                          isBotOpponent: true,
-                          won: wonMatch,
-                        }),
+                        ...(shouldIncrementStats
+                          ? {
+                              wins: latest.wins + (authoritativeWon ? 1 : 0),
+                              losses: latest.losses + (authoritativeWon ? 0 : 1),
+                              matches: latest.matches + 1,
+                              rating: isRankedBot
+                                ? latest.rating
+                                : Math.max(100, latest.rating + fallbackDelta),
+                              stats: applyCompletedMatchToStats(latest.stats, {
+                                variant: activeVariant,
+                                isRanked: onlineMatch.gameMode === 'online_ranked',
+                                isBotOpponent: true,
+                                won: authoritativeWon,
+                              }),
+                            }
+                          : {}),
+                        updatedAt: new Date().toISOString(),
                       });
+                      const rpReason = isRankedBot
+                        ? formatRankedRpReason({
+                            won: authoritativeWon,
+                            rpDelta,
+                            playerRankBefore: beforePts,
+                            opponentRankPoints: sm.pBInfo.rankPoints,
+                            isBotOpponent: true,
+                            serverVerified: true,
+                            language: settingsRef.current.language,
+                          })
+                        : undefined;
                       setResultSummary((prev) =>
                         prev
                           ? {
                               ...prev,
+                              settlementStatus: 'settled',
+                              settlementError: undefined,
+                              retryingSettlement: false,
                               rankedSettlementPaused: false,
-                              rankDelta: settled.rankPointsDelta ?? 0,
+                              rpBefore: beforePts,
+                              rankDelta: rpDelta,
                               newRankPoints: nextRankPts,
+                              rpReason,
+                              xpEarned: verifiedXpEarned,
                               baseCoinsEarned:
                                 typeof settled.baseCoinsDelta === 'number'
                                   ? settled.baseCoinsDelta
-                                  : prev.baseCoinsEarned,
+                                  : fallbackRew.baseCoinsEarned,
                               betCoinsWon:
                                 typeof settled.betPotWon === 'number'
                                   ? settled.betPotWon
-                                  : prev.betCoinsWon,
+                                  : fallbackRew.betPotWon,
                               coinsEarned:
                                 typeof settled.coinsDelta === 'number' && settled.coinsDelta >= 0
                                   ? settled.coinsDelta
-                                  : prev.coinsEarned,
+                                  : fallbackRew.coinsEarned,
+                              ratingDelta: isRankedBot ? 0 : fallbackDelta,
                             }
                           : prev,
                       );
-                    } else if (isRankedBot) {
+                    } else {
+                      const errMsg =
+                        settled.error ||
+                        (settingsRef.current.language === 'id'
+                          ? 'Gagal mengonfirmasi hasil ke server.'
+                          : 'Failed to confirm settlement with server.');
                       setResultSummary((prev) =>
                         prev
                           ? {
                               ...prev,
-                              rankedSettlementPaused: true,
-                              rankedSettlementNote: settled.error,
-                              rankDelta: 0,
+                              settlementStatus: 'failed',
+                              settlementError: errMsg,
+                              retryingSettlement: false,
+                              ...(isRankedBot
+                                ? {
+                                    rankedSettlementPaused: true,
+                                    rankedSettlementNote: errMsg,
+                                    rankDelta: 0,
+                                  }
+                                : {}),
                               coinsEarned: 0,
+                              baseCoinsEarned: 0,
+                              betCoinsWon: 0,
                               xpEarned: 0,
                               ratingDelta: 0,
                             }
                           : prev,
                       );
-                    } else if (onlineMatch.gameMode === 'quick_match' && onSettleQuickMatchRef.current) {
-                      void onSettleQuickMatchRef.current({
-                        won: wonMatch,
-                        entryFee: onlineMatch.entryFee,
-                        opponent: sm.pBInfo,
-                        shots: nextRules.shotCountA,
-                        durationSec: dur,
-                        sessionId: onlineMatch.matchId,
-                      });
                     }
-                  })
-                  .catch(() => {
-                    if (isRankedBot) {
-                      setResultSummary((prev) =>
-                        prev
-                          ? { ...prev, rankedSettlementPaused: true, rankDelta: 0, coinsEarned: 0 }
-                          : prev,
-                      );
-                    }
-                  });
+                  } catch (err) {
+                    const errMsg =
+                      err instanceof Error ? err.message : 'Network error during match settlement.';
+                    setResultSummary((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            settlementStatus: 'failed',
+                            settlementError: errMsg,
+                            retryingSettlement: false,
+                            ...(isRankedBot ? { rankedSettlementPaused: true, rankDelta: 0 } : {}),
+                            coinsEarned: 0,
+                            xpEarned: 0,
+                          }
+                        : prev,
+                    );
+                  }
+                };
+                activeSettlementRetryRef.current = async () => {
+                  setResultSummary((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          settlementStatus: 'settling',
+                          retryingSettlement: true,
+                          settlementError: undefined,
+                        }
+                      : prev,
+                  );
+                  await attemptBotOnlineSettle();
+                };
+                void attemptBotOnlineSettle();
               } else if (onlineMatch.gameMode === 'quick_match' && onSettleQuickMatchRef.current) {
                 void onSettleQuickMatchRef
                   .current({
@@ -2097,6 +2502,7 @@ export const GameView: React.FC<GameViewProps> = ({
                       prev
                         ? {
                             ...prev,
+                            settlementStatus: 'offline',
                             xpEarned: settled.xpEarned,
                             baseCoinsEarned: settled.baseCoinsEarned ?? prev.baseCoinsEarned,
                             betCoinsWon: settled.betCoinsWon ?? prev.betCoinsWon,
@@ -2110,30 +2516,80 @@ export const GameView: React.FC<GameViewProps> = ({
               }
             } else if (isQuickMatchAi && !quickMatchSettledRef.current && onSettleQuickMatchRef.current) {
               quickMatchSettledRef.current = true;
-              void onSettleQuickMatchRef
-                .current({
-                  won: wonMatch,
-                  entryFee: quickMatchFee,
-                  opponent: sm.pBInfo,
-                  shots: nextRules.shotCountA,
-                  durationSec: dur,
-                  sessionId: practiceConfig?.sessionId,
-                })
-                .then((settled) => {
+              const attemptQuickAiSettle = async () => {
+                try {
+                  const settled = await onSettleQuickMatchRef.current!({
+                    won: wonMatch,
+                    entryFee: quickMatchFee,
+                    opponent: sm.pBInfo,
+                    shots: nextRules.shotCountA,
+                    durationSec: dur,
+                    sessionId: practiceConfig?.sessionId,
+                  });
+                  if (settled.ok === false) {
+                    setResultSummary((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            settlementStatus: 'failed',
+                            settlementError:
+                              settled.error ||
+                              (settingsRef.current.language === 'id'
+                                ? 'Gagal mengonfirmasi hasil Quick Match.'
+                                : 'Failed to confirm Quick Match settlement.'),
+                            retryingSettlement: false,
+                            coinsEarned: 0,
+                            baseCoinsEarned: 0,
+                            betCoinsWon: 0,
+                            xpEarned: 0,
+                          }
+                        : prev,
+                    );
+                    return;
+                  }
                   setResultSummary((prev) =>
                     prev
                       ? {
                           ...prev,
+                          settlementStatus: supabaseActive ? 'settled' : 'offline',
+                          settlementError: undefined,
+                          retryingSettlement: false,
                           xpEarned: settled.xpEarned,
-                          baseCoinsEarned: settled.baseCoinsEarned ?? prev.baseCoinsEarned,
-                          betCoinsWon: settled.betCoinsWon ?? prev.betCoinsWon,
+                          baseCoinsEarned: settled.baseCoinsEarned ?? fallbackRew.baseCoinsEarned,
+                          betCoinsWon: settled.betCoinsWon ?? fallbackRew.betPotWon,
                           coinsEarned: settled.coinsEarned,
                           ratingDelta: settled.ratingDelta,
                         }
                       : prev,
                   );
-                })
-                .catch(() => {});
+                } catch (err) {
+                  setResultSummary((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          settlementStatus: supabaseActive ? 'failed' : 'offline',
+                          settlementError:
+                            err instanceof Error ? err.message : 'Quick Match settlement error.',
+                          retryingSettlement: false,
+                        }
+                      : prev,
+                  );
+                }
+              };
+              activeSettlementRetryRef.current = async () => {
+                setResultSummary((prev) =>
+                  prev
+                    ? {
+                        ...prev,
+                        settlementStatus: supabaseActive ? 'settling' : 'offline',
+                        retryingSettlement: true,
+                        settlementError: undefined,
+                      }
+                    : prev,
+                );
+                await attemptQuickAiSettle();
+              };
+              void attemptQuickAiSettle();
             }
           }
           return;
@@ -2382,7 +2838,7 @@ export const GameView: React.FC<GameViewProps> = ({
         },
         ...(is2v2 && sm.pA2Info ? { playerA2: sm.pA2Info } : {}),
         ...(is2v2 && sm.pB2Info ? { playerB2: sm.pB2Info } : {}),
-        xpEarned: rew.xpEarned,
+        xpEarned: 0,
         coinsEarned: rew.coinsEarned,
         baseCoinsEarned: rew.baseCoinsEarned,
         betCoinsWon: rew.betPotWon,
@@ -2461,8 +2917,7 @@ export const GameView: React.FC<GameViewProps> = ({
         setTurnDeadlineAt(nextDeadline);
         setSecondsLeft(30);
         audioEngine.playNotification();
-        setTimeoutFlash(t(settingsRef.current.language, 'timeExpired'));
-        window.setTimeout(() => setTimeoutFlash(null), 2200);
+        flashTimeoutBanner(t(settingsRef.current.language, 'timeExpired'));
         return;
       }
 
@@ -2479,8 +2934,7 @@ export const GameView: React.FC<GameViewProps> = ({
           .then(async (res) => {
             if (res.ok) {
               audioEngine.playNotification();
-              setTimeoutFlash(t(settingsRef.current.language, 'timeExpired'));
-              window.setTimeout(() => setTimeoutFlash(null), 2200);
+              flashTimeoutBanner(t(settingsRef.current.language, 'timeExpired'));
               adoptRefereeState(res);
               if (res.botNext && res.status !== 'completed') {
                 void runRankedBotLoop(onlineMatch.matchId);
@@ -2530,8 +2984,7 @@ export const GameView: React.FC<GameViewProps> = ({
         setTurnDeadlineAt(nextDeadline);
         setSecondsLeft(30);
         audioEngine.playNotification();
-        setTimeoutFlash(t(settingsRef.current.language, 'timeExpired'));
-        window.setTimeout(() => setTimeoutFlash(null), 2200);
+        flashTimeoutBanner(t(settingsRef.current.language, 'timeExpired'));
 
         const nextSeq = realtimeSeqRef.current + 1;
         realtimeSeqRef.current = nextSeq;
@@ -2745,13 +3198,15 @@ export const GameView: React.FC<GameViewProps> = ({
   ]);
 
   const isBotTurn = isLocalBotTurn || isRealtimeHostBotTurn || isOnlineBotTurn || isRankedBotTurn;
+  const isMyActiveTurn =
+    !isBotTurn &&
+    rules.phase !== 'gameover' &&
+    (!isOnline || (is2v2 ? activeSeatIndex === yourSeatIndex : rules.currentTurn === yourSlot));
   const canShoot =
     !simulating &&
     !rankedSyncing &&
     !showVsBanner &&
-    rules.phase !== 'gameover' &&
-    !isBotTurn &&
-    (!isOnline || (is2v2 ? activeSeatIndex === yourSeatIndex : rules.currentTurn === yourSlot));
+    isMyActiveTurn;
 
   const emitRealtimeAim = useCallback(
     (
@@ -2869,6 +3324,96 @@ export const GameView: React.FC<GameViewProps> = ({
     }
   };
 
+  const dispatchRankedShot = useCallback(
+    async (shotRequest: {
+      matchId: string;
+      actionId: string;
+      expectedSeq: number;
+      shot: {
+        angle: number;
+        power: number;
+        spinX: number;
+        spinY: number;
+        cueBallPos?: { x: number; y: number };
+      };
+    }) => {
+      if (rankedActionInFlightRef.current) return;
+      rankedActionInFlightRef.current = true;
+      setRankedSyncing(true);
+      setRankedError(null);
+      setAiPreview(null);
+      try {
+        const res = await invokeRankedReferee('shot', shotRequest);
+        if (res.ok) {
+          failedRankedShotRef.current = null;
+          setHasFailedRankedShot(false);
+          adoptRefereeState(res);
+          if (res.botNext && res.status !== 'completed') {
+            void runRankedBotLoop(shotRequest.matchId);
+          }
+          return;
+        }
+        if (isSequenceConflictCode(res.code, res.error)) {
+          failedRankedShotRef.current = null;
+          setHasFailedRankedShot(false);
+          setRankedError(
+            formatRankedRefereeErrorMessage(res.code, res.error, settingsRef.current.language),
+          );
+          const resync = await invokeRankedReferee('state', { matchId: shotRequest.matchId });
+          if (resync.ok) {
+            commitRefereeOutcomeImmediately(resync);
+            if (resync.botNext && resync.status !== 'completed') {
+              void runRankedBotLoop(shotRequest.matchId);
+            }
+          }
+          return;
+        }
+        failedRankedShotRef.current = shotRequest;
+        setHasFailedRankedShot(true);
+        setRankedError(
+          formatRankedRefereeErrorMessage(res.code, res.error, settingsRef.current.language),
+        );
+      } finally {
+        rankedActionInFlightRef.current = false;
+        setRankedSyncing(false);
+      }
+    },
+    [adoptRefereeState, commitRefereeOutcomeImmediately, runRankedBotLoop],
+  );
+
+  const handleRetryRankedShot = useCallback(() => {
+    const failed = failedRankedShotRef.current;
+    if (!failed || rankedActionInFlightRef.current) return;
+    void dispatchRankedShot(failed);
+  }, [dispatchRankedShot]);
+
+  const handleResyncRankedTable = useCallback(async () => {
+    if (!onlineMatch?.matchId || rankedActionInFlightRef.current || rankedStateFetchInFlightRef.current) {
+      return;
+    }
+    rankedStateFetchInFlightRef.current = true;
+    setRankedSyncing(true);
+    setRankedError(null);
+    try {
+      const resync = await invokeRankedReferee('state', { matchId: onlineMatch.matchId });
+      if (resync.ok) {
+        failedRankedShotRef.current = null;
+        setHasFailedRankedShot(false);
+        commitRefereeOutcomeImmediately(resync);
+        if (resync.botNext && resync.status !== 'completed') {
+          void runRankedBotLoop(onlineMatch.matchId);
+        }
+      } else {
+        setRankedError(
+          formatRankedRefereeErrorMessage(resync.code, resync.error, settingsRef.current.language),
+        );
+      }
+    } finally {
+      rankedStateFetchInFlightRef.current = false;
+      setRankedSyncing(false);
+    }
+  }, [commitRefereeOutcomeImmediately, onlineMatch?.matchId, runRankedBotLoop]);
+
   const handleShoot = useCallback(
     (shotPower: number) => {
       if (!canShoot) return;
@@ -2891,15 +3436,6 @@ export const GameView: React.FC<GameViewProps> = ({
       }
 
       if (isOnlineRanked && onlineMatch?.matchId) {
-        if (rankedActionInFlightRef.current) return;
-        rankedActionInFlightRef.current = true;
-        setRankedSyncing(true);
-        setRankedError(null);
-        setAiPreview(null);
-        strikeFlashRef.current = 1;
-        audioEngine.playCueHit(shotPower);
-        triggerHaptic(settings.vibrationEnabled, Math.round(10 + shotPower * 25));
-
         const shotPayload = {
           angle: aimAngleRef.current,
           power: shotPower,
@@ -2907,38 +3443,12 @@ export const GameView: React.FC<GameViewProps> = ({
           spinY,
           ...(curRules.ballInHand ? { cueBallPos: { x: cue.x, y: cue.y } } : {}),
         };
-
-        void invokeRankedReferee('shot', {
+        void dispatchRankedShot({
           matchId: onlineMatch.matchId,
           expectedSeq: realtimeSeqRef.current,
           actionId: createRefereeActionId(),
           shot: shotPayload,
-        })
-          .then(async (res) => {
-            if (res.ok) {
-              adoptRefereeState(res);
-              if (res.botNext && res.status !== 'completed') {
-                void runRankedBotLoop(onlineMatch.matchId);
-              }
-              return;
-            }
-            setRankedError(
-              formatRankedRefereeErrorMessage(res.code, res.error, settingsRef.current.language),
-            );
-            if (isSequenceConflictCode(res.code, res.error)) {
-              const resync = await invokeRankedReferee('state', { matchId: onlineMatch.matchId });
-              if (resync.ok) {
-                commitRefereeOutcomeImmediately(resync);
-                if (resync.botNext && resync.status !== 'completed') {
-                  void runRankedBotLoop(onlineMatch.matchId);
-                }
-              }
-            }
-          })
-          .finally(() => {
-            rankedActionInFlightRef.current = false;
-            setRankedSyncing(false);
-          });
+        });
         return;
       }
 
@@ -2980,6 +3490,8 @@ export const GameView: React.FC<GameViewProps> = ({
     [
       activeCueId,
       canShoot,
+      dispatchRankedShot,
+      enqueueRealtimeWrite,
       isOnline,
       isOnlineRanked,
       onlineMatch,
@@ -2987,9 +3499,6 @@ export const GameView: React.FC<GameViewProps> = ({
       spinX,
       spinY,
       yourSlot,
-      adoptRefereeState,
-      commitRefereeOutcomeImmediately,
-      runRankedBotLoop,
     ],
   );
 
@@ -3070,6 +3579,11 @@ export const GameView: React.FC<GameViewProps> = ({
       if (selfBubbleTimerRef.current) window.clearTimeout(selfBubbleTimerRef.current);
       if (oppBubbleTimerRef.current) window.clearTimeout(oppBubbleTimerRef.current);
       if (botReactTimerRef.current) window.clearTimeout(botReactTimerRef.current);
+      if (timeoutFlashTimerRef.current) window.clearTimeout(timeoutFlashTimerRef.current);
+      rankedActionInFlightRef.current = false;
+      rankedStateFetchInFlightRef.current = false;
+      rankedBotLoopActiveRef.current = false;
+      activeSettlementRetryRef.current = null;
     };
   }, []);
 
@@ -3395,6 +3909,7 @@ export const GameView: React.FC<GameViewProps> = ({
   const isMobilePortrait = layoutMode === 'mobile-portrait';
 
   useEffect(() => {
+    let measureRafId = 0;
     const measureEdges = () => {
       const rootRect = gameRootRef.current?.getBoundingClientRect();
       if (!rootRect || rootRect.width <= 0) return;
@@ -3409,18 +3924,25 @@ export const GameView: React.FC<GameViewProps> = ({
           : { left: lw, right: rw },
       );
     };
-    const raf = requestAnimationFrame(measureEdges);
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureEdges) : null;
+    const scheduleMeasure = () => {
+      if (measureRafId) return;
+      measureRafId = requestAnimationFrame(() => {
+        measureRafId = 0;
+        measureEdges();
+      });
+    };
+    scheduleMeasure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMeasure) : null;
     if (ro) {
       if (hudLeftRef.current) ro.observe(hudLeftRef.current);
       if (hudRightRef.current) ro.observe(hudRightRef.current);
       if (gameRootRef.current) ro.observe(gameRootRef.current);
     }
-    window.addEventListener('resize', measureEdges);
+    window.addEventListener('resize', scheduleMeasure);
     return () => {
-      cancelAnimationFrame(raf);
+      if (measureRafId) cancelAnimationFrame(measureRafId);
       ro?.disconnect();
-      window.removeEventListener('resize', measureEdges);
+      window.removeEventListener('resize', scheduleMeasure);
     };
   }, [layoutMode, isOnline, subMode, canToggleFullscreen, isFullscreen]);
 
@@ -4276,7 +4798,7 @@ export const GameView: React.FC<GameViewProps> = ({
             showAiAimGuide={Boolean(aiPreview?.showGuide)}
             aiTargetBallId={aiPreview?.targetBallId ?? null}
             isBotTurn={isBotTurn}
-            isOpponentTurn={Boolean(isOnline && !canShoot && rules.phase !== 'gameover')}
+            isOpponentTurn={Boolean(isOnline && !isMyActiveTurn && rules.phase !== 'gameover')}
             opponentAimAngle={opponentAim.angle}
             opponentAimPower={opponentAim.power}
             opponentCueId={activeCueId}
@@ -4319,19 +4841,19 @@ export const GameView: React.FC<GameViewProps> = ({
         {isMobilePortrait && (
           <div
             data-testid="portrait-bottom-dock"
-            className="w-full flex items-end justify-between gap-2 px-1 pb-1 shrink-0 z-10"
+            className="w-full flex items-end justify-between gap-1.5 min-[360px]:gap-2 px-1 pb-1 shrink-0 z-10 min-w-0"
           >
-            <div className="flex flex-col items-start gap-1.5 min-w-0">
-              <div className="flex items-center gap-2 text-[10px] font-semibold text-zinc-300 px-1">
-                <span className="truncate max-w-[140px] text-amber-200">{activeCueLabel}</span>
+            <div className="flex flex-col items-start gap-1 min-w-0">
+              <div className="flex items-center gap-1.5 text-[10px] font-semibold text-zinc-300 px-0.5 min-w-0 max-w-full">
+                <span className="truncate max-w-[110px] min-[360px]:max-w-[140px] text-amber-200">{activeCueLabel}</span>
                 {rules.ballInHand && !simulating && canShoot && (
-                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-[9px] font-bold text-sky-200">
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-[9px] font-bold text-sky-200 shrink-0">
                     Ball in Hand
                   </span>
                 )}
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 min-[360px]:gap-2">
                 <SpinControl
                   variant="compact"
                   language={lang}
@@ -4341,8 +4863,8 @@ export const GameView: React.FC<GameViewProps> = ({
                   onChange={handleSpinChangeWithSync}
                 />
 
-                <div className="flex items-center gap-1.5 bg-[#0e1015]/95 border border-white/15 rounded-2xl px-2.5 py-1.5 shadow-2xl">
-                  <Crosshair className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <div className="flex items-center gap-1 min-[360px]:gap-1.5 bg-[#0e1015]/95 border border-white/15 rounded-2xl px-1.5 min-[360px]:px-2.5 py-1 min-[360px]:py-1.5 shadow-2xl">
+                  <Crosshair className="w-3 h-3 min-[360px]:w-3.5 min-[360px]:h-3.5 text-amber-300 shrink-0 hidden min-[350px]:block" />
                   <button
                     type="button"
                     aria-label={lang === 'id' ? 'Geser Bidikan Kiri' : 'Aim Fine Left'}
@@ -4351,11 +4873,11 @@ export const GameView: React.FC<GameViewProps> = ({
                     onPointerUp={stopFineHold}
                     onPointerLeave={stopFineHold}
                     onPointerCancel={stopFineHold}
-                    className="w-9 h-9 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors"
+                    className="w-8 h-8 min-[360px]:w-9 min-[360px]:h-9 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors shrink-0"
                   >
-                    <Minus className="w-4 h-4" />
+                    <Minus className="w-3.5 h-3.5 min-[360px]:w-4 min-[360px]:h-4" />
                   </button>
-                  <div className="text-[10px] font-mono-tabular text-amber-300 font-bold leading-none min-w-[30px] text-center">
+                  <div className="text-[10px] font-mono-tabular text-amber-300 font-bold leading-none min-w-[26px] min-[360px]:min-w-[30px] text-center">
                     {Math.round((((aimAngle * 180) / Math.PI) % 360 + 360) % 360)}°
                   </div>
                   <button
@@ -4366,9 +4888,9 @@ export const GameView: React.FC<GameViewProps> = ({
                     onPointerUp={stopFineHold}
                     onPointerLeave={stopFineHold}
                     onPointerCancel={stopFineHold}
-                    className="w-9 h-9 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors"
+                    className="w-8 h-8 min-[360px]:w-9 min-[360px]:h-9 rounded-xl bg-[#181b24] border border-white/15 flex items-center justify-center text-zinc-200 hover:text-amber-300 hover:border-amber-400/50 disabled:opacity-40 transition-colors shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5 min-[360px]:w-4 min-[360px]:h-4" />
                   </button>
                 </div>
               </div>
@@ -4385,9 +4907,9 @@ export const GameView: React.FC<GameViewProps> = ({
         )}
 
         {/* Non-intrusive Ranked Referee Error / Sync Toast Banner */}
-        {isOnlineRanked && (rankedError || rankedSyncing) && !resultSummary && (
-          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[90vw] sm:max-w-md">
-            {rankedSyncing && (
+        {isOnlineRanked && (rankedError || rankedSyncBannerVisible) && !resultSummary && (
+          <div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[92vw] sm:max-w-lg">
+            {rankedSyncBannerVisible && (
               <div
                 data-testid="ranked-referee-syncing"
                 className="px-3 py-1 rounded-full bg-[#101219]/95 border border-sky-400/40 text-[11px] font-bold text-sky-200 shadow-lg"
@@ -4398,14 +4920,38 @@ export const GameView: React.FC<GameViewProps> = ({
             {rankedError && (
               <div
                 data-testid="ranked-referee-error"
-                className="pointer-events-auto flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-950/95 border border-red-400/50 text-xs font-semibold text-red-100 shadow-xl"
+                className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 px-3.5 py-2 rounded-xl bg-red-950/95 border border-red-400/50 text-xs font-semibold text-red-100 shadow-xl"
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-red-300 shrink-0" />
                 <span>{rankedError}</span>
+                {hasFailedRankedShot && (
+                  <button
+                    type="button"
+                    data-testid="ranked-retry-shot-btn"
+                    onClick={handleRetryRankedShot}
+                    disabled={rankedSyncing}
+                    className="px-2.5 py-1 rounded-lg bg-amber-400 text-zinc-950 font-extrabold text-[11px] hover:bg-amber-300 disabled:opacity-50 cursor-pointer"
+                  >
+                    {t(lang, 'rankedRetryShot')}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setRankedError(null)}
-                  className="ml-1 text-red-200 hover:text-white cursor-pointer"
+                  data-testid="ranked-resync-btn"
+                  onClick={() => void handleResyncRankedTable()}
+                  disabled={rankedSyncing}
+                  className="px-2.5 py-1 rounded-lg bg-white/10 border border-white/20 text-zinc-100 font-bold text-[11px] hover:bg-white/20 disabled:opacity-50 cursor-pointer"
+                >
+                  {t(lang, 'rankedResync')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    failedRankedShotRef.current = null;
+                    setHasFailedRankedShot(false);
+                    setRankedError(null);
+                  }}
+                  className="ml-0.5 text-red-200 hover:text-white cursor-pointer"
                   aria-label="Dismiss ranked referee notice"
                 >
                   <X className="w-3.5 h-3.5" />
@@ -4417,7 +4963,7 @@ export const GameView: React.FC<GameViewProps> = ({
 
         {/* In-Game Controls Guide Popover (zero backdrop-blur) */}
         {controlsGuideOpen && (
-          <div className="animate-popover-in absolute top-2 right-3 z-30 w-72 sm:w-80">
+          <div className="animate-popover-in absolute top-2 right-2 sm:right-3 z-30 w-[min(18rem,calc(100vw-1rem))] sm:w-80">
             <div className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-2.5">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <span className="text-xs font-extrabold text-zinc-100">
@@ -4472,7 +5018,7 @@ export const GameView: React.FC<GameViewProps> = ({
 
         {/* In-Game Quick Match Settings Popover (zero backdrop-blur) */}
         {matchSettingsOpen && (
-          <div className="animate-popover-in absolute top-2 right-3 z-30 w-72 sm:w-80">
+          <div className="animate-popover-in absolute top-2 right-2 sm:right-3 z-30 w-[min(18rem,calc(100vw-1rem))] sm:w-80">
             <div
               data-testid="ingame-settings-popover"
               className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3"
@@ -4634,7 +5180,7 @@ export const GameView: React.FC<GameViewProps> = ({
 
         {/* Live In-Game Table, Cue & Venue Customizer Popover (only owned items selectable) */}
         {!isOnline && customizerOpen && onQuickEquip && (
-          <div className="animate-popover-in absolute top-2 right-3 z-30 w-72 sm:w-80">
+          <div className="animate-popover-in absolute top-2 right-2 sm:right-3 z-30 w-[min(18rem,calc(100vw-1rem))] sm:w-80">
             <div className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 shadow-2xl rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between border-b border-white/10 pb-2">
                 <span className="text-xs font-extrabold text-zinc-100">
@@ -4777,7 +5323,7 @@ export const GameView: React.FC<GameViewProps> = ({
 
         {/* Compact Top-Right Corner Emoji & Quick Chat Popover (Available in ALL modes, zero backdrop-blur) */}
         {chatOpen && (
-          <div className="animate-popover-in absolute top-2 right-3 z-30 w-[276px] sm:w-[296px]">
+          <div className="animate-popover-in absolute top-2 right-2 sm:right-3 z-30 w-[min(18.5rem,calc(100vw-1rem))] sm:w-[296px]">
             <div
               data-testid="match-chat-popover"
               className="liquid-metal-border w-full max-h-[calc(100dvh-70px)] overflow-y-auto bg-[#101219] text-zinc-100 rounded-2xl p-3 shadow-[0_20px_48px_rgba(0,0,0,0.85)] space-y-2.5"
@@ -4928,6 +5474,11 @@ export const GameView: React.FC<GameViewProps> = ({
         <MatchResultModal
           result={resultSummary}
           language={lang}
+          onRetrySettlement={() => {
+            if (activeSettlementRetryRef.current) {
+              void activeSettlementRetryRef.current();
+            }
+          }}
           onRematch={() => {
             if (!isOnline) {
               resetPracticeMatch();

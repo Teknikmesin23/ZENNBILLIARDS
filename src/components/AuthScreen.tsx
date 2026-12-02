@@ -644,8 +644,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               {isId ? 'Langsung Main' : 'Instant Play'}
             </span>
           </div>
-          <div className='flex items-center gap-2'>
-            <InputGroup className='flex-1 h-10'>
+          <div className='flex flex-col min-[340px]:flex-row items-stretch min-[340px]:items-center gap-2'>
+            <InputGroup className='flex-1 h-10 min-w-0'>
               <InputGroupInput
                 type='text'
                 aria-label='Guest nickname'
@@ -656,16 +656,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 className='text-xs'
               />
             </InputGroup>
-            <LiquidMetalButton
-              label={isId ? 'Masuk Tamu' : 'Guest Login'}
-              width={138}
-              height={40}
-              disabled={loading}
-              onClick={() => void handleGuest()}
-              testId='guest-login-btn'
-              dataStart
-              icon={<ArrowRightIcon className='size-3.5' />}
-            />
+            <div className='shrink-0 flex justify-center min-[340px]:justify-end'>
+              <LiquidMetalButton
+                label={isId ? 'Masuk Tamu' : 'Guest Login'}
+                width={138}
+                height={40}
+                disabled={loading}
+                onClick={() => void handleGuest()}
+                testId='guest-login-btn'
+                dataStart
+                icon={<ArrowRightIcon className='size-3.5' />}
+              />
+            </div>
           </div>
         </div>
       </div>

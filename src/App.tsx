@@ -6,6 +6,7 @@ import { FriendsModal } from './components/FriendsModal.tsx';
 import { GameView, type OnlineMatchInit } from './components/GameView.tsx';
 import { GuildModal } from './components/GuildModal.tsx';
 import { LeaderboardModal } from './components/LeaderboardModal.tsx';
+import { LevelMilestoneModal } from './components/LevelMilestoneModal.tsx';
 import { MainMenu } from './components/MainMenu.tsx';
 import { PracticeSetupModal, type PracticeLaunchConfig, type PracticeSubMode } from './components/PracticeSetupModal.tsx';
 import { PrivateRoomModal, type RoomStateView } from './components/PrivateRoomModal.tsx';
@@ -19,6 +20,12 @@ import { ShopModal } from './components/ShopModal.tsx';
 import { SplashScreen } from './components/SplashScreen.tsx';
 import { detectRankPromotionTransition, type RankPromotionTransition } from './game/backgrounds.ts';
 import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from './game/constants.ts';
+import {
+  isLevelMilestoneAvatarId,
+  LEVEL_MILESTONES,
+  MAX_ACCOUNT_LEVEL,
+  type LevelMilestoneRewardDef,
+} from './game/level.ts';
 import { generateRandomPlayerId } from './game/playerId.ts';
 import { computeQuickMatchClientSettlement } from './game/quickMatchAi.ts';
 import { createEmptyPlayerStats } from './game/rank.ts';
@@ -149,6 +156,9 @@ export function AppContent() {
   const [profileInitialTab, setProfileInitialTab] = useState<'stats' | 'customize'>('stats');
   const [promotionBanner, setPromotionBanner] = useState<RankPromotionTransition | null>(null);
   const lastObservedRankRef = useRef<number | null>(null);
+  const [milestoneQueue, setMilestoneQueue] = useState<LevelMilestoneRewardDef[]>([]);
+  const lastObservedLevelRef = useRef<number | null>(null);
+  const shownMilestoneLevelsRef = useRef<Set<number>>(new Set());
   const [practiceInitialSubMode, setPracticeInitialSubMode] = useState<PracticeSubMode>('vs_ai');
   const [shopTab, setShopTab] = useState<ShopItemDef['category']>('cue');
   const [practiceConfig, setPracticeConfig] = useState<PracticeLaunchConfig>({
@@ -267,7 +277,10 @@ export function AppContent() {
       }
 
       lastObservedRankRef.current = syncedProfile.rankPoints ?? 0;
+      lastObservedLevelRef.current = Math.min(MAX_ACCOUNT_LEVEL, Math.max(1, syncedProfile.level || 1));
+      shownMilestoneLevelsRef.current = new Set(syncedProfile.claimedLevelMilestones || []);
       setPromotionBanner(null);
+      setMilestoneQueue([]);
       setProfile(syncedProfile);
       setScreen('menu');
 
@@ -364,12 +377,27 @@ export function AppContent() {
 
   const handleQuickEquip = useCallback(
     (itemId: string) => {
+      const isMilestoneAvatar = isLevelMilestoneAvatarId(itemId);
       const item = SHOP_CATALOG.find((entry) => entry.id === itemId);
-      if (!item) return;
+      if (!item && !isMilestoneAvatar) return;
 
       const cur = profileRef.current;
       setProfile((prev) => {
         if (!prev) return prev;
+        if (isMilestoneAvatar) {
+          if (!prev.ownedItems.includes(itemId)) return prev;
+          const next: UserProfile = {
+            ...prev,
+            avatar: itemId,
+            customAvatarUrl: '',
+            updatedAt: new Date().toISOString(),
+          };
+          if (!isSupabaseAccount && next.uid.startsWith('local_guest_')) {
+            saveStoredLocalGuestProfile(next);
+          }
+          return next;
+        }
+        if (!item) return prev;
         if ((item.price > 0 || item.unlockTier) && !prev.ownedItems.includes(item.id)) return prev;
         const ownedItems = prev.ownedItems.includes(item.id)
           ? prev.ownedItems
@@ -378,7 +406,10 @@ export function AppContent() {
         if (item.category === 'cue') next.equippedCue = item.id;
         if (item.category === 'table') next.equippedTable = item.id;
         if (item.category === 'venue') next.equippedVenue = item.id;
-        if (item.category === 'avatar') next.avatar = item.id;
+        if (item.category === 'avatar') {
+          next.avatar = item.id;
+          next.customAvatarUrl = '';
+        }
         if (item.category === 'frame') next.frame = item.id;
         if (item.category === 'effect') next.equippedEffect = item.id;
 
@@ -498,6 +529,9 @@ export function AppContent() {
       durationSec: number;
       sessionId?: string;
     }): Promise<{
+      ok?: boolean;
+      alreadySettled?: boolean;
+      error?: string;
       xpEarned: number;
       coinsEarned: number;
       baseCoinsEarned?: number;
@@ -505,7 +539,9 @@ export function AppContent() {
       ratingDelta: number;
     }> => {
       const curProf = profileRef.current;
-      if (!curProf) return { xpEarned: 0, coinsEarned: 0, baseCoinsEarned: 0, betCoinsWon: 0, ratingDelta: 0 };
+      if (!curProf) {
+        return { ok: false, error: 'Profile unavailable', xpEarned: 0, coinsEarned: 0, baseCoinsEarned: 0, betCoinsWon: 0, ratingDelta: 0 };
+      }
 
       if (isSupabaseAccount) {
         const resolvedSessionId = payload.sessionId ?? practiceConfig.sessionId;
@@ -530,6 +566,8 @@ export function AppContent() {
             void refreshMyGuildSummary(curProf.uid);
           }
           return {
+            ok: true,
+            alreadySettled: rpcRes.alreadySettled,
             xpEarned: rpcRes.xpEarned || 0,
             coinsEarned: rpcRes.coinsEarned || 0,
             baseCoinsEarned: rpcRes.baseCoinsEarned,
@@ -537,6 +575,15 @@ export function AppContent() {
             ratingDelta: rpcRes.ratingDelta || 0,
           };
         }
+        return {
+          ok: false,
+          error: rpcRes.error || 'Match settlement failed on server.',
+          xpEarned: 0,
+          coinsEarned: 0,
+          baseCoinsEarned: 0,
+          betCoinsWon: 0,
+          ratingDelta: 0,
+        };
       }
 
       const settled = computeQuickMatchClientSettlement(
@@ -554,6 +601,7 @@ export function AppContent() {
         saveStoredLocalGuestProfile(settled.nextProfile);
       }
       return {
+        ok: true,
         xpEarned: settled.xpEarned,
         coinsEarned: settled.coinsEarned,
         baseCoinsEarned: settled.baseCoinsEarned,
@@ -573,7 +621,10 @@ export function AppContent() {
     setIsSupabaseAccount(false);
     setPendingGuildBadgeCount(0);
     lastObservedRankRef.current = null;
+    lastObservedLevelRef.current = null;
+    shownMilestoneLevelsRef.current = new Set();
     setPromotionBanner(null);
+    setMilestoneQueue([]);
     setProfile(null);
     setActiveOnlineMatch(null);
     setRoom(null);
@@ -616,6 +667,23 @@ export function AppContent() {
           if (transition) {
             setPromotionBanner(transition);
           }
+
+          const prevLevel = lastObservedLevelRef.current ?? next.level;
+          const nextLevel = Math.min(MAX_ACCOUNT_LEVEL, Math.max(1, next.level || 1));
+          lastObservedLevelRef.current = nextLevel;
+          if (nextLevel > prevLevel) {
+            const unlockedNow = LEVEL_MILESTONES.filter(
+              (m) =>
+                prevLevel < m.level &&
+                nextLevel >= m.level &&
+                !shownMilestoneLevelsRef.current.has(m.level),
+            );
+            if (unlockedNow.length > 0) {
+              unlockedNow.forEach((m) => shownMilestoneLevelsRef.current.add(m.level));
+              setMilestoneQueue((cur) => [...cur, ...unlockedNow]);
+            }
+          }
+
           setProfile(next);
           if (isSupabaseAccount && next.guildId && next.matches !== profile.matches) {
             void refreshMyGuildSummary(next.uid);
@@ -904,6 +972,7 @@ export function AppContent() {
           isSupabaseAccount={isSupabaseAccount}
           initialTab={profileInitialTab}
           onSaveProfile={handleSaveProfile}
+          onQuickEquip={handleQuickEquip}
           onEquipBackground={handleEquipBackground}
           onOpenRankTiers={() => setModal('rank')}
           onOpenGuild={() => setModal('guild')}
@@ -969,6 +1038,22 @@ export function AppContent() {
             setModal('profile');
           }}
           onClose={() => setPromotionBanner(null)}
+        />
+      )}
+
+      {!promotionBanner && milestoneQueue.length > 0 && (
+        <LevelMilestoneModal
+          milestone={milestoneQueue[0]}
+          profile={profile}
+          language={settings.language}
+          onEquipAvatar={handleQuickEquip}
+          onEquipBackground={handleEquipBackground}
+          onViewCollection={() => {
+            setMilestoneQueue((cur) => cur.slice(1));
+            setProfileInitialTab('stats');
+            setModal('profile');
+          }}
+          onClose={() => setMilestoneQueue((cur) => cur.slice(1))}
         />
       )}
     </>

@@ -21,20 +21,24 @@ export const PowerBar: React.FC<PowerBarProps> = ({
   const [dragging, setDragging] = useState(false);
   const pointerIdRef = useRef<number | null>(null);
   const startYRef = useRef(0);
+  const dragPowerRef = useRef(0);
+  const disabledRef = useRef(disabled);
   const lastQuarterRef = useRef(0);
+  disabledRef.current = disabled;
+
+  const draggingReset = () => {
+    pointerIdRef.current = null;
+    dragPowerRef.current = 0;
+    setDragging(false);
+    onPowerChange(0);
+  };
 
   useEffect(() => {
-    if (disabled && dragging) {
+    if (disabled && pointerIdRef.current !== null) {
       draggingReset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [disabled]);
-
-  const draggingReset = () => {
-    pointerIdRef.current = null;
-    setDragging(false);
-    onPowerChange(0);
-  };
 
   const computePull = (clientY: number) => {
     const track = trackRef.current;
@@ -54,7 +58,8 @@ export const PowerBar: React.FC<PowerBarProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled) return;
+    if (disabledRef.current) return;
+    e.preventDefault();
     audioEngine.unlock();
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -63,22 +68,26 @@ export const PowerBar: React.FC<PowerBarProps> = ({
     }
     pointerIdRef.current = e.pointerId;
     startYRef.current = e.clientY;
+    dragPowerRef.current = 0.05;
     lastQuarterRef.current = 0;
     setDragging(true);
     onPowerChange(0.05);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || disabled) return;
-    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return;
+    if (pointerIdRef.current === null || e.pointerId !== pointerIdRef.current) return;
+    if (disabledRef.current) {
+      draggingReset();
+      return;
+    }
     const nextPower = computePull(e.clientY);
+    dragPowerRef.current = nextPower;
     maybePlayQuarterTick(nextPower);
     onPowerChange(nextPower);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return;
-    if (pointerIdRef.current !== null && e.pointerId !== pointerIdRef.current) return;
+    if (pointerIdRef.current === null || e.pointerId !== pointerIdRef.current) return;
     pointerIdRef.current = null;
     setDragging(false);
     try {
@@ -88,9 +97,11 @@ export const PowerBar: React.FC<PowerBarProps> = ({
     } catch {
       // Ignore already released pointer capture
     }
-    const finalPower = computePull(e.clientY);
+    const measuredPower = computePull(e.clientY);
+    const finalPower = measuredPower >= 0.04 ? measuredPower : dragPowerRef.current;
+    dragPowerRef.current = 0;
     onPowerChange(0);
-    if (e.type !== 'pointercancel' && !disabled && finalPower >= 0.04) {
+    if (e.type !== 'pointercancel' && !disabledRef.current && finalPower >= 0.04) {
       onShoot(finalPower);
     }
   };

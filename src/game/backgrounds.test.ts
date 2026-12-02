@@ -13,11 +13,23 @@ import {
 import { applyClaimTierReward, createEmptyPlayerStats, RANK_TIER_REWARDS } from './rank.ts';
 import type { UserProfile } from './types.ts';
 
-test('catalog defines all 7 profile background tiers with Starter as default', () => {
-  assert.equal(PROFILE_BACKGROUNDS.length, 7);
+test('catalog defines all 11 profile backgrounds (7 rank/starter + 4 level milestones)', () => {
+  assert.equal(PROFILE_BACKGROUNDS.length, 11);
   assert.deepEqual(
     PROFILE_BACKGROUNDS.map((b) => b.tierLabel),
-    ['Starter', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Master', 'Grandmaster'],
+    [
+      'Starter',
+      'Silver',
+      'Gold',
+      'Platinum',
+      'Diamond',
+      'Master',
+      'Grandmaster',
+      'Level 25',
+      'Level 50',
+      'Level 75',
+      'Level 100',
+    ],
   );
   assert.equal(STARTER_BACKGROUND_ID, 'bg_starter');
   assert.equal(getProfileBackground('non_existent').id, 'bg_starter');

@@ -43,7 +43,7 @@ test('pickRandomQuickMatchOpponent selects elite Pro AI challenger across rng ra
   assert.equal(first.isBot, true);
 });
 
-test('computeQuickMatchClientSettlement awards net stake + base coins, positive Elo, and handles level-up XP', () => {
+test('computeQuickMatchClientSettlement awards net stake + base coins, positive Elo, and 0 XP (Ranked-only XP)', () => {
   const base = makeProfile({ coins: 15000, level: 1, xp: 60 });
   const res = computeQuickMatchClientSettlement(base, 2150, true, 1000, 8);
   assert.equal(res.betPotWon, 2000);
@@ -53,8 +53,9 @@ test('computeQuickMatchClientSettlement awards net stake + base coins, positive 
   assert.ok(res.ratingDelta >= 25);
   assert.equal(res.nextProfile.wins, 1);
   assert.equal(res.nextProfile.matches, 1);
-  assert.equal(res.nextProfile.level, 2);
-  assert.ok(res.nextProfile.xp < 175);
+  assert.equal(res.xpEarned, 0);
+  assert.equal(res.nextProfile.level, 1);
+  assert.equal(res.nextProfile.xp, 60);
 });
 
 test('computeQuickMatchClientSettlement deducts stake on loss while still awarding completed-match base coins', () => {

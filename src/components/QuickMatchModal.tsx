@@ -301,7 +301,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
         : t(language, 'quickOfflineBotBody');
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
@@ -309,9 +309,9 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
         className="max-w-md zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
         {/* Sticky Clean Header */}
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
           <div className="min-w-0">
-            <h2 className="font-display text-xl font-black text-zinc-50 truncate">{t(language, 'quickMatch')}</h2>
+            <h2 className="font-display text-lg sm:text-xl font-black text-zinc-50 truncate">{t(language, 'quickMatch')}</h2>
             <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
               {isId ? 'Duel taruhan koin melawan pemain online atau Bot' : 'Coin match against online players or Bot'}
             </p>
@@ -327,7 +327,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
         </div>
 
         {/* Scrollable Luxury Body */}
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4">
           {localError && (
             <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/35 text-xs text-red-200 font-semibold">
               {localError}
@@ -423,7 +423,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
                       }
                     }}
                     placeholder={`${t(language, 'customStake')} (0 to ${maxAllowed.toLocaleString()})`}
-                    className="flex-1 px-3 py-2.5 rounded-xl neu-inset text-xs font-mono-tabular text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
+                    className="min-w-0 flex-1 px-3 py-2.5 rounded-xl neu-inset text-xs font-mono-tabular text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-amber-400"
                   />
                   <button
                     type="button"
@@ -527,7 +527,7 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
 
         {/* Sticky Docked Footer CTAs */}
         {phase === 'setup' && (
-          <div className="px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 space-y-2.5 shrink-0">
+          <div className="px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 space-y-2.5 shrink-0">
             <LiquidMetalButton
               fullWidth
               height={46}
@@ -558,11 +558,11 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
         )}
 
         {phase === 'bot_notice' && botProfile && (
-          <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="flex flex-wrap min-[350px]:flex-nowrap items-center gap-2 sm:gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <button
               type="button"
               onClick={handleCancel}
-              className="px-4 py-3 rounded-2xl neu-surface text-xs font-bold text-zinc-200 cursor-pointer"
+              className="px-3.5 sm:px-4 py-3 rounded-2xl neu-surface text-xs font-bold text-zinc-200 whitespace-nowrap cursor-pointer"
             >
               {t(language, 'cancelSearch')}
             </button>
@@ -580,11 +580,11 @@ export const QuickMatchModal: React.FC<QuickMatchModalProps> = ({
         )}
 
         {phase === 'offline_notice' && (
-          <div className="flex items-center gap-3 px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="flex flex-wrap min-[350px]:flex-nowrap items-center gap-2 sm:gap-3 px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <button
               type="button"
               onClick={handleCancel}
-              className="px-4 py-3 rounded-2xl neu-surface text-xs font-bold text-zinc-200 cursor-pointer"
+              className="px-3.5 sm:px-4 py-3 rounded-2xl neu-surface text-xs font-bold text-zinc-200 whitespace-nowrap cursor-pointer"
             >
               {t(language, 'cancelSearch')}
             </button>

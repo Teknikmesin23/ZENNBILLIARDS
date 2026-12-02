@@ -241,14 +241,14 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
         : t(language, 'rankedOfflineBody');
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         aria-label={t(language, 'rankedMatchTitle')}
         className="max-w-md zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 pt-5 pb-3.5 border-b border-white/10 shrink-0">
+        <div className="flex items-center justify-between gap-2.5 sm:gap-3 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-red-700 to-amber-500 text-white flex items-center justify-center shadow-sm shrink-0">
               <Trophy className="w-5 h-5" />
@@ -270,7 +270,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
           </button>
         </div>
 
-        <div className="zenn-modal-body px-5 sm:px-6 py-4 space-y-4">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-3.5 sm:py-4 space-y-4">
           {errorMsg && (
             <div className="p-3 rounded-xl bg-red-950/50 border border-red-500/35 text-xs text-red-200 font-semibold">
               {errorMsg}
@@ -281,7 +281,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
             <div className="space-y-4">
               <RankBadge rankPoints={profile.rankPoints ?? 0} size="lg" showProgress language={language} />
 
-              <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl neu-inset text-xs gap-2">
+              <div className="flex flex-wrap items-center justify-between px-3.5 py-2.5 rounded-xl neu-inset text-xs gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-zinc-400">{t(language, 'highestRank')}</span>
                   <RankBadge rankPoints={highestRank.points} size="xs" language={language} />
@@ -442,7 +442,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
 
         {/* Sticky Docked Footer */}
         {phase === 'setup' && (
-          <div className="px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <LiquidMetalButton
               fullWidth
               height={46}
@@ -455,7 +455,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
         )}
 
         {phase === 'bot_notice' && botProfile && (
-          <div className="grid grid-cols-2 gap-2.5 px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="grid grid-cols-1 min-[350px]:grid-cols-2 gap-2 sm:gap-2.5 px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <button
               type="button"
               onClick={handleCancelAndClose}
@@ -477,7 +477,7 @@ export const RankedMatchModal: React.FC<RankedMatchModalProps> = ({
         )}
 
         {phase === 'unavailable' && (
-          <div className="px-5 sm:px-6 py-4 border-t border-white/10 bg-black/35 shrink-0">
+          <div className="px-3.5 sm:px-6 py-3 sm:py-4 border-t border-white/10 bg-black/35 shrink-0">
             <button
               type="button"
               onClick={handleCancelAndClose}

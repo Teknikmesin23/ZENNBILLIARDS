@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Clock, Coins, Home, Loader2, RotateCcw, ShieldAlert, Trophy, UserPlus, X } from 'lucide-react';
+import { AlertTriangle, Check, Clock, Coins, Home, Loader2, RotateCcw, ShieldAlert, Trophy, UserPlus, X } from 'lucide-react';
 import { LiquidMetalButton } from '@/components/ui/liquid-metal-button.tsx';
 import { resolveMatchOutcomeByIdentity, stripVictoryToneForLoser } from '../game/matchResult.ts';
 import { getNextRankStep, getRankFromPoints } from '../game/rank.ts';
@@ -9,10 +9,15 @@ import { t, type Language } from '../services/i18n.ts';
 import { PlayerAvatar } from './PlayerAvatar.tsx';
 import { RankBadge } from './RankBadge.tsx';
 
+export type SettlementStatus = 'offline' | 'settling' | 'settled' | 'failed';
+
 export interface MatchResultSummary {
   isPractice: boolean;
   isLocalPassPlay?: boolean;
   isRanked?: boolean;
+  settlementStatus?: SettlementStatus;
+  settlementError?: string;
+  retryingSettlement?: boolean;
   rankedSettlementPaused?: boolean;
   rankedSettlementNote?: string;
   rankDelta?: number;
@@ -60,6 +65,7 @@ export interface MatchResultSummary {
 interface MatchResultModalProps {
   result: MatchResultSummary;
   language?: Language;
+  onRetrySettlement?: () => void;
   onRematch: () => void;
   onFindRankedMatch?: () => void;
   onAcceptRematch?: () => void;
@@ -71,6 +77,7 @@ interface MatchResultModalProps {
 export const MatchResultModal: React.FC<MatchResultModalProps> = ({
   result,
   language = 'en',
+  onRetrySettlement,
   onRematch,
   onFindRankedMatch,
   onAcceptRematch,
@@ -113,6 +120,9 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
   });
 
   const isPending = outcome.status === 'pending';
+  const isSettling = result.settlementStatus === 'settling';
+  const isSettlementFailed = result.settlementStatus === 'failed';
+  const isRewardPending = isPending || isSettling || isSettlementFailed;
   const youWon = outcome.status === 'win';
   const youLost = outcome.status === 'lose';
   const isLocalPass = outcome.status === 'local_pass';
@@ -171,19 +181,20 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
         : result.winReason || t(language, 'matchComplete');
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-md flex items-center justify-center p-2 sm:p-5">
       <div
         role="dialog"
         aria-modal="true"
         data-testid="match-result-modal"
         data-outcome={outcome.status}
+        data-settlement-status={result.settlementStatus || 'offline'}
         aria-label={mainTitle}
         className="w-full max-w-lg zenn-modal-shell liquid-metal-border glass-panel mafia-texture-surface text-[#f4f1ea]"
       >
-        <div className="zenn-modal-body px-5 sm:px-6 py-5 space-y-4">
+        <div className="zenn-modal-body px-3.5 sm:px-6 py-4 sm:py-5 space-y-3.5 sm:space-y-4">
           <div className="text-center space-y-1.5">
             <div
-              className={`inline-flex items-center justify-center w-12 h-12 rounded-2xl neu-inset border mb-1 ${
+              className={`inline-flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl neu-inset border mb-1 ${
                 youWon
                   ? 'border-amber-400/50 text-amber-300 bg-amber-500/10'
                   : youLost
@@ -194,17 +205,17 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
               }`}
             >
               {youLost ? (
-                <ShieldAlert className="w-6 h-6" />
+                <ShieldAlert className="w-5 h-5 sm:w-6 sm:h-6" />
               ) : isPending ? (
-                <Loader2 className="w-6 h-6 animate-spin" />
+                <Loader2 className="w-5 h-5 sm:w-6 sm:h-6 animate-spin" />
               ) : (
-                <Trophy className="w-6 h-6" />
+                <Trophy className="w-5 h-5 sm:w-6 sm:h-6" />
               )}
             </div>
 
             <div
               data-testid="match-result-heading"
-              className={`text-xs font-extrabold uppercase tracking-[0.2em] ${
+              className={`text-[11px] sm:text-xs font-extrabold uppercase tracking-[0.18em] ${
                 youWon
                   ? 'text-amber-300'
                   : youLost
@@ -219,7 +230,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
 
             <h2
               data-testid="match-result-title"
-              className={`font-display text-2xl sm:text-3xl font-black tracking-tight ${
+              className={`font-display text-xl sm:text-3xl font-black tracking-tight ${
                 youWon
                   ? 'text-amber-200'
                   : youLost
@@ -241,17 +252,73 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
             {outcome.verified && winnerName && !isLocalPass && (
               <div
                 data-testid="match-winner-banner"
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs font-semibold text-amber-100 mt-1"
+                className="inline-flex flex-wrap items-center justify-center gap-1.5 px-3 py-1 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs font-semibold text-amber-100 mt-1 max-w-full"
               >
                 <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span className="text-[#c5b9a6]">{t(language, 'winnerLabel')}:</span>
-                <span className="font-extrabold text-amber-200 truncate max-w-[230px]">{winnerName}</span>
+                <span className="font-extrabold text-amber-200 truncate max-w-[210px] sm:max-w-[260px]">{winnerName}</span>
               </div>
             )}
           </div>
 
+          {/* Authoritative Backend Settlement Pending / Failed States */}
+          {!result.isPractice && isSettling && (
+            <div
+              data-testid="settlement-pending-banner"
+              className="p-3 rounded-2xl bg-sky-950/35 border border-sky-400/35 flex items-center gap-3 text-left"
+            >
+              <Loader2 className="w-4 h-4 text-sky-300 animate-spin shrink-0" />
+              <div className="min-w-0">
+                <div className="text-xs font-extrabold text-sky-200">
+                  {t(language, 'settlingRewardsTitle')}
+                </div>
+                <p className="text-[11px] text-sky-100/80 leading-snug">
+                  {t(language, 'settlingRewardsDesc')}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {!result.isPractice && isSettlementFailed && (
+            <div
+              data-testid="settlement-failed-banner"
+              className="p-3 rounded-2xl bg-rose-950/40 border border-rose-400/45 space-y-2 text-left"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-extrabold text-rose-200">
+                    {t(language, 'settlementFailedTitle')}
+                  </div>
+                  <p className="text-[11px] text-rose-100/85 leading-snug break-words">
+                    {result.settlementError || t(language, 'settlementFailedDesc')}
+                  </p>
+                </div>
+              </div>
+              {onRetrySettlement && (
+                <button
+                  type="button"
+                  data-testid="retry-settlement-btn"
+                  disabled={Boolean(result.retryingSettlement)}
+                  onClick={() => {
+                    audioEngine.playClick();
+                    onRetrySettlement();
+                  }}
+                  className="w-full py-2 px-3 rounded-xl neu-btn-gold text-xs font-extrabold flex items-center justify-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                >
+                  {result.retryingSettlement ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{t(language, 'retrySettlementBtn')}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Ranked RP summary when finishing an online Ranked match */}
-          {result.isRanked && result.rankedSettlementPaused ? (
+          {result.isRanked && result.rankedSettlementPaused && !isSettling && !isSettlementFailed ? (
             <div
               data-testid="ranked-settlement-paused-banner"
               className="p-3 rounded-2xl bg-amber-950/40 border border-amber-400/40 text-xs text-amber-100 space-y-1"
@@ -268,7 +335,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
             </div>
           ) : (
             result.isRanked &&
-            !isPending &&
+            !isRewardPending &&
             typeof result.newRankPoints === 'number' && (() => {
               const afterRank = getRankFromPoints(result.newRankPoints);
               const nextStep = getNextRankStep(result.newRankPoints);
@@ -327,7 +394,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
           )}
 
           {/* Players / Teams Comparison */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5 sm:gap-3">
             {[
               { slot: 'A' as const, data: safePlayerA, partner: result.playerA2, teamName: t(language, 'teamAlpha') },
               { slot: 'B' as const, data: safePlayerB, partner: result.playerB2, teamName: t(language, 'teamBravo') },
@@ -344,7 +411,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
                   data-selected={isWinCard ? 'true' : 'false'}
                   data-winner={isWinCard ? 'true' : 'false'}
                   data-viewer={isViewerCard ? 'true' : 'false'}
-                  className="zenn-option-card p-3.5 text-center space-y-2"
+                  className="zenn-option-card p-2.5 sm:p-3.5 text-center space-y-2 min-w-0"
                 >
                   <div className="min-h-[20px] flex items-center justify-center flex-wrap gap-1">
                     {isWinCard && (
@@ -410,29 +477,49 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
           </div>
 
           {/* Rewards & Duration */}
-          <div className="grid grid-cols-2 gap-2.5 text-center">
-            <div className="p-3 rounded-xl neu-inset">
+          <div className="grid grid-cols-2 min-[400px]:grid-cols-3 gap-2 text-center">
+            <div className="p-2.5 sm:p-3 rounded-xl neu-inset min-w-0">
               <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">
-                <Coins className="w-3.5 h-3.5 text-amber-400" />
-                <span>{isId ? 'Hadiah Koin' : 'Coins Earned'}</span>
+                <Coins className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">{isId ? 'Hadiah Koin' : 'Coins Earned'}</span>
               </div>
               <div
                 data-testid="match-coins-earned"
                 className="font-mono-tabular text-base font-extrabold text-amber-300 mt-0.5"
               >
-                {isPending ? '--' : `+${safeCoinsEarned.toLocaleString()}`}
+                {isRewardPending ? '--' : `+${safeCoinsEarned.toLocaleString()}`}
               </div>
-              {!isPending &&
+              {!isRewardPending &&
                 (safeBetPot > 0 || (typeof safeBaseCoins === 'number' && safeBaseCoins > 0 && safeBaseCoins !== safeCoinsEarned)) && (
-                  <div className="text-[10px] font-mono-tabular text-[#a69a87] mt-0.5">
+                  <div className="text-[10px] font-mono-tabular text-[#a69a87] mt-0.5 truncate">
                     {isId ? 'Dasar' : 'Base'} +{(safeBaseCoins ?? Math.max(0, safeCoinsEarned - safeBetPot)).toLocaleString()}
                     {safeBetPot > 0 ? ` · ${isId ? 'Taruhan' : 'Pot'} +${safeBetPot.toLocaleString()}` : ''}
                   </div>
                 )}
             </div>
-            <div className="p-3 rounded-xl neu-inset">
+            <div className="p-2.5 sm:p-3 rounded-xl neu-inset min-w-0">
+              <div className="text-[11px] text-[#a69a87] font-semibold truncate">
+                {t(language, 'rankedXpEarnedLabel')}
+              </div>
+              <div
+                data-testid="match-xp-earned"
+                className={`font-mono-tabular text-base font-extrabold mt-0.5 ${
+                  !isRewardPending && result.isRanked && result.xpEarned > 0 ? 'text-emerald-300' : 'text-zinc-400'
+                }`}
+              >
+                {isRewardPending
+                  ? '--'
+                  : result.isRanked
+                    ? `+${Math.max(0, Math.floor(result.xpEarned || 0)).toLocaleString()}`
+                    : '+0'}
+              </div>
+              <div className="text-[10px] text-[#8d8272] mt-0.5 truncate">
+                {t(language, 'rankedOnlyXpShort')}
+              </div>
+            </div>
+            <div className="col-span-2 min-[400px]:col-span-1 p-2.5 sm:p-3 rounded-xl neu-inset min-w-0">
               <div className="text-[11px] text-[#a69a87] font-semibold flex items-center justify-center gap-1">
-                <Clock className="w-3.5 h-3.5 text-zinc-300" />
+                <Clock className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                 <span>{isId ? 'Durasi' : 'Duration'}</span>
               </div>
               <div
@@ -448,7 +535,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
           {isIncomingRematch && (
             <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-400/35 space-y-2 text-center">
               <div className="text-xs font-bold text-amber-200">{t(language, 'rematchIncoming')}</div>
-              <div className="flex items-center justify-center gap-2">
+              <div className="flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   data-testid="accept-rematch-btn"
@@ -456,7 +543,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
                     audioEngine.playClick();
                     (onAcceptRematch || onRematch)();
                   }}
-                  className="px-3.5 py-1.5 rounded-lg neu-btn-blue text-xs font-bold flex items-center gap-1 cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg neu-btn-blue text-xs font-bold flex items-center gap-1 cursor-pointer"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>{t(language, 'rematchAccept')}</span>
@@ -469,7 +556,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
                       audioEngine.playClick();
                       onDeclineRematch();
                     }}
-                    className="px-3.5 py-1.5 rounded-lg neu-inset text-zinc-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg neu-inset text-zinc-200 text-xs font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                     <span>{t(language, 'rematchDecline')}</span>
@@ -493,8 +580,8 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
         </div>
 
         {/* Docked Sticky Action Buttons */}
-        <div className="px-5 sm:px-6 py-3.5 border-t border-white/10 bg-black/35 shrink-0 flex flex-wrap items-center gap-2.5">
-          <div className="flex-1 min-w-[160px]">
+        <div className="px-3.5 sm:px-6 py-3 sm:py-3.5 border-t border-white/10 bg-black/35 shrink-0 flex flex-wrap items-center gap-2">
+          <div className="flex-1 min-w-[140px]">
             {result.isRanked && onFindRankedMatch ? (
               <LiquidMetalButton
                 fullWidth
@@ -531,7 +618,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
                 audioEngine.playClick();
                 onInviteFriend();
               }}
-              className="py-2.5 px-4 rounded-xl neu-btn-blue font-semibold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="min-h-[42px] py-2 px-3.5 sm:px-4 rounded-xl neu-btn-blue font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
               <span>{t(language, 'inviteFriend')}</span>
@@ -545,7 +632,7 @@ export const MatchResultModal: React.FC<MatchResultModalProps> = ({
               onBackHome();
             }}
             data-testid="back-home-btn"
-            className="py-2.5 px-4 rounded-xl neu-inset hover:bg-[#191c25] text-[#f4f1ea] font-bold text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
+            className="min-h-[42px] py-2 px-3.5 sm:px-4 rounded-xl neu-inset hover:bg-[#191c25] text-[#f4f1ea] font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors"
           >
             <Home className="w-4 h-4" />
             <span>{t(language, 'exit')}</span>

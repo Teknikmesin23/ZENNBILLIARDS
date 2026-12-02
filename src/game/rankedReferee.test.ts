@@ -137,4 +137,28 @@ test('sequence conflicts, transient errors, and RP settlement gate are classifie
   assert.ok(
     formatRankedRefereeErrorMessage('SEQUENCE_CONFLICT', '', 'id').includes('ranked-referee'),
   );
+
+  // Snake_case shot payload extraction + TIMEOUT/ABORT transient handling
+  const snakeExtracted = extractShotInputFromRefereeAction({
+    shot: {
+      angle: 1.25,
+      power: 0.62,
+      spin_x: -0.15,
+      spin_y: 0.2,
+      cue_ball_pos: { x: 240, y: 260 },
+    },
+  });
+  assert.deepEqual(snakeExtracted, {
+    angle: 1.25,
+    power: 0.62,
+    spinX: -0.15,
+    spinY: 0.2,
+    cueBallPos: { x: 240, y: 260 },
+  });
+
+  assert.equal(isTransientRefereeError('TIMEOUT', 'Request timed out'), true);
+  assert.equal(isTransientRefereeError('ABORT', 'The operation was aborted'), true);
+  assert.ok(formatRankedRefereeErrorMessage('TIMEOUT', '', 'en').toLowerCase().includes('timed out'));
+  assert.ok(formatRankedRefereeErrorMessage('TIMEOUT', '', 'id').toLowerCase().includes('tepat waktu'));
 });
+

@@ -8,6 +8,13 @@ import { DEFAULT_FREE_OWNED_ITEMS, SHOP_CATALOG } from '../game/constants.ts';
 import { isValidCustomAvatarUrl } from '../game/avatarCrop.ts';
 import { normalizeKeyBindings } from '../game/controls.ts';
 import { evaluateDailyRewardClaim } from '../game/dailyReward.ts';
+import {
+  applyLevelMilestonesToProfile,
+  getLevelFromLifetimeXp,
+  MAX_ACCOUNT_LEVEL,
+  normalizeClaimedLevelMilestones,
+  resolveLifetimeXpFromProfile,
+} from '../game/level.ts';
 import { generateRandomPlayerId, isFormattedNineDigitPlayerId } from '../game/playerId.ts';
 import { applyClaimTierReward, normalizeClaimedTierRewards, normalizePlayerStats } from '../game/rank.ts';
 import type { RankTier, UserProfile, UserSettings } from '../game/types.ts';
@@ -86,7 +93,13 @@ export function saveLocalSettings(settings: UserSettings): void {
 
 export function normalizeProfileDefaults(raw: UserProfile): UserProfile {
   const ownedBackgrounds = normalizeOwnedBackgrounds(raw.ownedBackgrounds);
-  return {
+  const lifetimeXp = resolveLifetimeXpFromProfile({
+    lifetimeXp: raw.lifetimeXp,
+    level: raw.level,
+    xp: raw.xp,
+  });
+  const level = Math.min(MAX_ACCOUNT_LEVEL, getLevelFromLifetimeXp(lifetimeXp));
+  const normalized: UserProfile = {
     ...raw,
     customAvatarUrl:
       typeof raw.customAvatarUrl === 'string' && isValidCustomAvatarUrl(raw.customAvatarUrl)
@@ -98,6 +111,10 @@ export function normalizeProfileDefaults(raw: UserProfile): UserProfile {
       typeof raw.equippedVenue === 'string' && raw.equippedVenue.length > 0
         ? raw.equippedVenue
         : 'venue_billiard_cafe',
+    level,
+    xp: lifetimeXp,
+    lifetimeXp,
+    claimedLevelMilestones: normalizeClaimedLevelMilestones(raw.claimedLevelMilestones),
     rankPoints: typeof raw.rankPoints === 'number' && Number.isFinite(raw.rankPoints) ? Math.max(0, Math.floor(raw.rankPoints)) : 0,
     highestRankPoints:
       typeof raw.highestRankPoints === 'number' && Number.isFinite(raw.highestRankPoints)
@@ -106,6 +123,7 @@ export function normalizeProfileDefaults(raw: UserProfile): UserProfile {
     claimedTierRewards: normalizeClaimedTierRewards(raw.claimedTierRewards),
     stats: normalizePlayerStats(raw.stats),
   };
+  return applyLevelMilestonesToProfile(normalized, level).profile;
 }
 
 export function loadStoredGuestSession(): { token: string; profile: UserProfile } | null {
